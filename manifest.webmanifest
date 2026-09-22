@@ -1,0 +1,25 @@
+{
+  "name": "FramePost — Instagram Photo Formatter",
+  "short_name": "FramePost",
+  "description": "Format full-frame photos for Instagram without cropping.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d0c12",
+  "theme_color": "#111017",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
