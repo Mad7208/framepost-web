@@ -1,16 +1,20 @@
 # FramePost Web
 
-A mobile-first, installable web app that formats mixed landscape and portrait photos for Instagram without cropping the original frame.
+A mobile-first, installable web app that formats photos and videos for Instagram,
+Reels, and TikTok without cropping the original frame.
 
 ## Features
 
 - Up to 20 photos at once
 - Exact 1080 px Instagram post, square, landscape, and story formats
+- Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
+- Preserves the video's audio and exports MP4 on Safari
+- Real-time, on-device video rendering with progress and cancellation
 - Blurred, black, and white backdrops
 - Adjustable backdrop shading
 - Batch sharing on supported phones, with download fallback
 - Progressive Web App support for Add to Home Screen
-- Local-only photo processing: selected photos are never uploaded
+- Local-only media processing: selected photos and videos are never uploaded
 - No dependencies, analytics, accounts, or backend
 
 ## Local preview
@@ -53,4 +57,6 @@ Render can also read `render.yaml` through **New → Blueprint**, which fills in
 3. Choose **Add to Home Screen**.
 4. Launch FramePost from the new Home Screen icon.
 
-All photo rendering occurs inside the browser with the Canvas API.
+Photo and video rendering occurs inside the browser with the Canvas,
+MediaRecorder, and Web Audio APIs. Video exports run in real time and are best
+suited to clips up to five minutes; keep the app open until the export finishes.

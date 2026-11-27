@@ -7,25 +7,41 @@ const FORMATS = {
   story: { width: 1080, height: 1920, label: "9x16" }
 };
 
+const MAX_PHOTOS = 20;
+const MAX_VIDEO_SECONDS = 5 * 60;
+const VIDEO_FRAME_RATE = 30;
+
 const state = {
   photos: [],
+  video: null,
+  mode: null,
   selectedIndex: 0,
   format: "portrait",
   backdrop: "blur",
   shade: 0.36,
   busy: false,
+  cancelExport: false,
   deferredInstallPrompt: null,
-  renderRequest: 0
+  renderRequest: 0,
+  previewPlaybackToken: 0,
+  lastVideoFile: null,
+  lastVideoUrl: ""
 };
 
 const elements = {
   emptyState: document.querySelector("#emptyState"),
   workspace: document.querySelector("#workspace"),
-  inputs: [document.querySelector("#photoInputEmpty"), document.querySelector("#photoInputAdd")],
+  photoInputEmpty: document.querySelector("#photoInputEmpty"),
+  photoInputAdd: document.querySelector("#photoInputAdd"),
+  videoInputEmpty: document.querySelector("#videoInputEmpty"),
   canvas: document.querySelector("#previewCanvas"),
   canvasStage: document.querySelector("#canvasStage"),
   count: document.querySelector("#photoCount"),
   thumbnails: document.querySelector("#thumbnailRow"),
+  videoControls: document.querySelector("#videoControls"),
+  playPauseButton: document.querySelector("#playPauseButton"),
+  videoSeek: document.querySelector("#videoSeek"),
+  videoTime: document.querySelector("#videoTime"),
   formatOptions: document.querySelector("#formatOptions"),
   backdropOptions: document.querySelector("#backdropOptions"),
   shadeControl: document.querySelector("#shadeControl"),
@@ -35,22 +51,46 @@ const elements = {
   shareAllButton: document.querySelector("#shareAllButton"),
   shareAllLabel: document.querySelector("#shareAllLabel"),
   saveCurrentButton: document.querySelector("#saveCurrentButton"),
+  saveCurrentLabel: document.querySelector("#saveCurrentButton span"),
+  actionStack: document.querySelector(".action-stack"),
+  videoHint: document.querySelector("#videoHint"),
+  exportProgress: document.querySelector("#exportProgress"),
+  exportProgressLabel: document.querySelector("#exportProgressLabel"),
+  exportProgressTime: document.querySelector("#exportProgressTime"),
+  exportProgressBar: document.querySelector("#exportProgressBar"),
+  cancelExportButton: document.querySelector("#cancelExportButton"),
   clearButton: document.querySelector("#clearButton"),
   toast: document.querySelector("#toast"),
   helpButton: document.querySelector("#helpButton"),
   installDialog: document.querySelector("#installDialog"),
   closeDialog: document.querySelector("#closeDialog"),
-  installButton: document.querySelector("#installButton")
+  installButton: document.querySelector("#installButton"),
+  videoResultDialog: document.querySelector("#videoResultDialog"),
+  closeResultDialog: document.querySelector("#closeResultDialog"),
+  videoResultPreview: document.querySelector("#videoResultPreview"),
+  videoResultDetails: document.querySelector("#videoResultDetails"),
+  shareVideoButton: document.querySelector("#shareVideoButton"),
+  downloadVideoButton: document.querySelector("#downloadVideoButton")
 };
 
 const context = elements.canvas.getContext("2d", { alpha: false });
+const mediaInputs = [elements.photoInputEmpty, elements.photoInputAdd, elements.videoInputEmpty];
 let toastTimer = 0;
+
+function makeId() {
+  return crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 function setBusy(isBusy, message = "Working…") {
   state.busy = isBusy;
   elements.shareAllButton.disabled = isBusy;
   elements.saveCurrentButton.disabled = isBusy;
-  elements.inputs.forEach((input) => { input.disabled = isBusy; });
+  elements.clearButton.disabled = isBusy;
+  elements.playPauseButton.disabled = isBusy;
+  mediaInputs.forEach((input) => { input.disabled = isBusy; });
+  elements.formatOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
+  elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
+  elements.shadeRange.disabled = isBusy;
   if (isBusy) {
     showToast(message, 10000);
     elements.toast.dataset.busy = "true";
@@ -69,13 +109,54 @@ function showToast(message, duration = 2400) {
   toastTimer = window.setTimeout(() => elements.toast.classList.remove("visible"), duration);
 }
 
+function selectOption(container, selector, selectedValue, dataName) {
+  container.querySelectorAll(selector).forEach((button) => {
+    const selected = button.dataset[dataName] === selectedValue;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-checked", String(selected));
+  });
+}
+
 function updateLayout() {
-  const hasPhotos = state.photos.length > 0;
-  elements.emptyState.hidden = hasPhotos;
-  elements.workspace.hidden = !hasPhotos;
-  elements.shareAllLabel.textContent = hasPhotos
-    ? `Share ${state.photos.length === 1 ? "Post" : `All ${state.photos.length} Posts`}`
-    : "Share All Posts";
+  state.mode = state.video ? "video" : state.photos.length ? "photo" : null;
+  const hasMedia = state.mode !== null;
+  const videoMode = state.mode === "video";
+  elements.emptyState.hidden = hasMedia;
+  elements.workspace.hidden = !hasMedia;
+  elements.thumbnails.hidden = videoMode;
+  elements.videoControls.hidden = !videoMode;
+  elements.videoHint.hidden = !videoMode;
+  elements.saveCurrentButton.hidden = videoMode;
+  elements.actionStack.classList.toggle("single", videoMode);
+  elements.shareAllLabel.textContent = videoMode
+    ? "Create Vertical Video"
+    : state.photos.length === 1
+      ? "Share Post"
+      : `Share All ${state.photos.length} Posts`;
+  elements.saveCurrentLabel.textContent = "Save Current";
+  elements.clearButton.textContent = "Start over";
+  if (videoMode) syncVideoControls();
+}
+
+function waitForVideoReady(video, readyState = 1) {
+  if (video.readyState >= readyState) return Promise.resolve();
+  const eventName = readyState >= 2 ? "loadeddata" : "loadedmetadata";
+  return new Promise((resolve, reject) => {
+    const onReady = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("This video couldn’t be opened."));
+    };
+    const cleanup = () => {
+      video.removeEventListener(eventName, onReady);
+      video.removeEventListener("error", onError);
+    };
+    video.addEventListener(eventName, onReady, { once: true });
+    video.addEventListener("error", onError, { once: true });
+  });
 }
 
 async function decodePhoto(file) {
@@ -85,20 +166,46 @@ async function decodePhoto(file) {
   image.src = url;
   try {
     await image.decode();
-    return { id: crypto.randomUUID(), file, url, image };
+    return { id: makeId(), kind: "photo", file, url, image };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   }
 }
 
-async function addFiles(fileList) {
+async function decodeVideo(file) {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+    throw new Error("Video export isn’t supported in this browser. Open FramePost from Safari on your iPhone.");
+  }
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.className = "source-video";
+  video.src = url;
+  video.preload = "auto";
+  video.playsInline = true;
+  video.setAttribute("playsinline", "");
+  document.body.append(video);
+  try {
+    await waitForVideoReady(video, 1);
+    if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error("This video has an unreadable duration.");
+    if (video.duration > MAX_VIDEO_SECONDS) throw new Error("Choose a video that is 5 minutes or shorter.");
+    await waitForVideoReady(video, 2);
+    const item = { id: makeId(), kind: "video", file, url, video, audioGraph: null };
+    wireVideoPreview(item);
+    return item;
+  } catch (error) {
+    video.remove();
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+async function addPhotoFiles(fileList) {
   const imageFiles = Array.from(fileList).filter((file) => file.type.startsWith("image/"));
   if (!imageFiles.length) return;
-
-  const available = Math.max(0, 20 - state.photos.length);
+  const available = Math.max(0, MAX_PHOTOS - state.photos.length);
   if (!available) {
-    showToast("FramePost supports up to 20 photos at a time.");
+    showToast(`FramePost supports up to ${MAX_PHOTOS} photos at a time.`);
     return;
   }
 
@@ -107,8 +214,7 @@ async function addFiles(fileList) {
   const loaded = results.filter((result) => result.status === "fulfilled").map((result) => result.value);
   state.photos.push(...loaded);
   if (state.photos.length === loaded.length) state.selectedIndex = 0;
-
-  elements.inputs.forEach((input) => { input.value = ""; });
+  mediaInputs.forEach((input) => { input.value = ""; });
   setBusy(false);
   updateLayout();
   buildThumbnails();
@@ -116,6 +222,24 @@ async function addFiles(fileList) {
 
   const failures = results.length - loaded.length;
   if (failures) showToast(`${failures} photo${failures === 1 ? "" : "s"} couldn’t be opened.`);
+}
+
+async function loadVideoFile(fileList) {
+  const file = Array.from(fileList).find((candidate) => candidate.type.startsWith("video/"));
+  if (!file) return;
+  setBusy(true, "Opening video…");
+  try {
+    state.video = await decodeVideo(file);
+    state.format = "story";
+    selectOption(elements.formatOptions, ".segment", state.format, "format");
+    mediaInputs.forEach((input) => { input.value = ""; });
+    updateLayout();
+    schedulePreview();
+  } catch (error) {
+    showToast(error?.message || "Couldn’t open this video.", 4200);
+  } finally {
+    setBusy(false);
+  }
 }
 
 function buildThumbnails() {
@@ -139,76 +263,175 @@ function buildThumbnails() {
   addButton.className = "thumb add-thumb";
   addButton.setAttribute("aria-label", "Add more photos");
   addButton.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>`;
-  addButton.addEventListener("click", () => elements.inputs[1].click());
+  addButton.addEventListener("click", () => elements.photoInputAdd.click());
   elements.thumbnails.append(addButton);
 }
 
-function getCoverRect(image, width, height, overscan = 0) {
+function getSourceDimensions(source) {
+  return {
+    width: source.videoWidth || source.naturalWidth || source.width,
+    height: source.videoHeight || source.naturalHeight || source.height
+  };
+}
+
+function getCoverRect(source, width, height, overscan = 0) {
+  const size = getSourceDimensions(source);
   const targetWidth = width + overscan * 2;
   const targetHeight = height + overscan * 2;
-  const scale = Math.max(targetWidth / image.naturalWidth, targetHeight / image.naturalHeight);
-  const drawWidth = image.naturalWidth * scale;
-  const drawHeight = image.naturalHeight * scale;
+  const scale = Math.max(targetWidth / size.width, targetHeight / size.height);
+  const drawWidth = size.width * scale;
+  const drawHeight = size.height * scale;
   return { x: (width - drawWidth) / 2, y: (height - drawHeight) / 2, width: drawWidth, height: drawHeight };
 }
 
-function getFitRect(image, width, height) {
-  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
-  const drawWidth = image.naturalWidth * scale;
-  const drawHeight = image.naturalHeight * scale;
+function getFitRect(source, width, height) {
+  const size = getSourceDimensions(source);
+  const scale = Math.min(width / size.width, height / size.height);
+  const drawWidth = size.width * scale;
+  const drawHeight = size.height * scale;
   return { x: (width - drawWidth) / 2, y: (height - drawHeight) / 2, width: drawWidth, height: drawHeight };
 }
 
-function renderPhoto(photo, targetCanvas = elements.canvas) {
-  const format = FORMATS[state.format];
-  targetCanvas.width = format.width;
-  targetCanvas.height = format.height;
+function drawBlurredBackdrop(ctx, source, width, height, targetCanvas) {
+  const sampleWidth = Math.min(180, width);
+  const sampleHeight = Math.max(1, Math.round(sampleWidth * height / width));
+  const buffer = targetCanvas._framePostBlurBuffer || document.createElement("canvas");
+  targetCanvas._framePostBlurBuffer = buffer;
+  if (buffer.width !== sampleWidth || buffer.height !== sampleHeight) {
+    buffer.width = sampleWidth;
+    buffer.height = sampleHeight;
+  }
+  const bufferContext = buffer.getContext("2d", { alpha: false });
+  const cover = getCoverRect(source, sampleWidth, sampleHeight, 4);
+  bufferContext.clearRect(0, 0, sampleWidth, sampleHeight);
+  bufferContext.drawImage(source, cover.x, cover.y, cover.width, cover.height);
+  const bleed = Math.max(14, Math.round(width * 0.035));
+  ctx.save();
+  ctx.filter = `blur(${Math.max(10, Math.round(width * 0.016))}px)`;
+  ctx.drawImage(buffer, -bleed, -bleed, width + bleed * 2, height + bleed * 2);
+  ctx.restore();
+}
+
+function getPreviewSize(format) {
+  const width = Math.min(540, format.width);
+  return { width, height: Math.round(width * format.height / format.width) };
+}
+
+function renderItem(item, targetCanvas = elements.canvas, fullSize = false, settings = state) {
+  const format = FORMATS[settings.format];
+  const output = fullSize ? format : getPreviewSize(format);
+  const source = item.kind === "photo" ? item.image : item.video;
+  if (!source || (item.kind === "video" && source.readyState < 2)) return targetCanvas;
+  if (targetCanvas.width !== output.width || targetCanvas.height !== output.height) {
+    targetCanvas.width = output.width;
+    targetCanvas.height = output.height;
+  }
   const ctx = targetCanvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
 
-  if (state.backdrop === "blur") {
-    const blur = 48;
-    const cover = getCoverRect(photo.image, format.width, format.height, blur * 3);
-    ctx.save();
-    ctx.filter = `blur(${blur}px)`;
-    ctx.drawImage(photo.image, cover.x, cover.y, cover.width, cover.height);
-    ctx.restore();
-    ctx.fillStyle = `rgba(0, 0, 0, ${state.shade})`;
-    ctx.fillRect(0, 0, format.width, format.height);
+  if (settings.backdrop === "blur") {
+    drawBlurredBackdrop(ctx, source, output.width, output.height, targetCanvas);
+    ctx.fillStyle = `rgba(0, 0, 0, ${settings.shade})`;
+    ctx.fillRect(0, 0, output.width, output.height);
   } else {
-    ctx.fillStyle = state.backdrop === "white" ? "#ffffff" : "#000000";
-    ctx.fillRect(0, 0, format.width, format.height);
+    ctx.fillStyle = settings.backdrop === "white" ? "#ffffff" : "#000000";
+    ctx.fillRect(0, 0, output.width, output.height);
   }
 
-  const fit = getFitRect(photo.image, format.width, format.height);
+  const fit = getFitRect(source, output.width, output.height);
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 10;
-  ctx.drawImage(photo.image, fit.x, fit.y, fit.width, fit.height);
+  ctx.shadowBlur = Math.max(10, output.width * 0.022);
+  ctx.shadowOffsetY = Math.max(4, output.width * 0.009);
+  ctx.drawImage(source, fit.x, fit.y, fit.width, fit.height);
   ctx.restore();
   return targetCanvas;
+}
+
+function currentItem() {
+  return state.mode === "video" ? state.video : state.photos[state.selectedIndex];
 }
 
 function schedulePreview() {
   cancelAnimationFrame(state.renderRequest);
   state.renderRequest = requestAnimationFrame(() => {
-    const photo = state.photos[state.selectedIndex];
-    if (!photo) return;
-    renderPhoto(photo);
+    const item = currentItem();
+    if (!item) return;
+    renderItem(item);
     const format = FORMATS[state.format];
-    elements.count.textContent = `${state.selectedIndex + 1} / ${state.photos.length}`;
+    elements.count.textContent = state.mode === "video"
+      ? `${format.label} VIDEO`
+      : `${state.selectedIndex + 1} / ${state.photos.length}`;
     elements.pixelSize.textContent = `${format.width} × ${format.height}`;
+    if (state.mode === "video") syncVideoControls();
   });
 }
 
-function selectOption(container, selector, selectedValue, dataName) {
-  container.querySelectorAll(selector).forEach((button) => {
-    const selected = button.dataset[dataName] === selectedValue;
-    button.classList.toggle("active", selected);
-    button.setAttribute("aria-checked", String(selected));
+function formatTime(seconds) {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = Math.floor(safeSeconds % 60);
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function syncVideoControls() {
+  const video = state.video?.video;
+  if (!video) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  elements.videoSeek.max = String(duration || 1);
+  elements.videoSeek.value = String(Math.min(video.currentTime || 0, duration || 1));
+  elements.videoTime.value = `${formatTime(video.currentTime)} / ${formatTime(duration)}`;
+  const playing = !video.paused && !video.ended;
+  elements.playPauseButton.classList.toggle("playing", playing);
+  elements.playPauseButton.setAttribute("aria-label", playing ? "Pause video" : "Play video");
+}
+
+function startPreviewPlaybackLoop(item) {
+  const token = ++state.previewPlaybackToken;
+  const paint = () => {
+    if (token !== state.previewPlaybackToken || item !== state.video || item.video.paused || item.video.ended) return;
+    schedulePreview();
+    if (typeof item.video.requestVideoFrameCallback === "function") {
+      item.video.requestVideoFrameCallback(paint);
+    } else {
+      requestAnimationFrame(paint);
+    }
+  };
+  paint();
+}
+
+function wireVideoPreview(item) {
+  item.video.addEventListener("play", () => {
+    syncVideoControls();
+    startPreviewPlaybackLoop(item);
   });
+  item.video.addEventListener("pause", syncVideoControls);
+  item.video.addEventListener("ended", () => {
+    syncVideoControls();
+    schedulePreview();
+  });
+  item.video.addEventListener("timeupdate", syncVideoControls);
+  item.video.addEventListener("seeked", schedulePreview);
+}
+
+async function toggleVideoPlayback() {
+  const item = state.video;
+  if (!item || state.busy) return;
+  if (!item.video.paused && !item.video.ended) {
+    item.video.pause();
+    return;
+  }
+  if (item.video.ended) item.video.currentTime = 0;
+  try {
+    if (item.audioGraph) {
+      await item.audioGraph.context.resume();
+      setAudioMonitor(item.audioGraph, true);
+    }
+    await item.video.play();
+  } catch (error) {
+    showToast("Tap play again to preview the video.");
+  }
 }
 
 function canvasToBlob(canvas) {
@@ -217,9 +440,9 @@ function canvasToBlob(canvas) {
   });
 }
 
-async function makeOutputFile(photo, index) {
+async function makePhotoOutput(photo, index) {
   const exportCanvas = document.createElement("canvas");
-  renderPhoto(photo, exportCanvas);
+  renderItem(photo, exportCanvas, true);
   const blob = await canvasToBlob(exportCanvas);
   const name = `framepost-${String(index + 1).padStart(2, "0")}-${FORMATS[state.format].label}.jpg`;
   return new File([blob], name, { type: "image/jpeg", lastModified: Date.now() });
@@ -233,24 +456,24 @@ function downloadFile(file) {
   document.body.append(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1800);
 }
 
-async function shareFiles(files) {
+async function shareFiles(files, title = "FramePost exports", text = "Social-ready media from FramePost") {
   if (navigator.share && navigator.canShare?.({ files })) {
-    await navigator.share({ files, title: "FramePost exports", text: "Instagram-ready photos from FramePost" });
+    await navigator.share({ files, title, text });
     return true;
   }
   return false;
 }
 
-async function exportCurrent() {
+async function exportCurrentPhoto() {
   const photo = state.photos[state.selectedIndex];
   if (!photo || state.busy) return;
   setBusy(true, "Rendering full-size post…");
   try {
-    const file = await makeOutputFile(photo, state.selectedIndex);
-    if (!(await shareFiles([file]))) {
+    const file = await makePhotoOutput(photo, state.selectedIndex);
+    if (!(await shareFiles([file], "FramePost photo", "Instagram-ready photo from FramePost"))) {
       downloadFile(file);
       showToast("Saved to your Downloads.");
     }
@@ -261,16 +484,15 @@ async function exportCurrent() {
   }
 }
 
-async function exportAll() {
+async function exportAllPhotos() {
   if (!state.photos.length || state.busy) return;
   setBusy(true, `Rendering ${state.photos.length} posts…`);
   try {
     const files = [];
     for (let index = 0; index < state.photos.length; index += 1) {
-      files.push(await makeOutputFile(state.photos[index], index));
+      files.push(await makePhotoOutput(state.photos[index], index));
     }
-
-    if (!(await shareFiles(files))) {
+    if (!(await shareFiles(files, "FramePost photos", "Instagram-ready photos from FramePost"))) {
       files.forEach((file, index) => window.setTimeout(() => downloadFile(file), index * 280));
       showToast(`Downloading ${files.length} posts…`, 3000);
     }
@@ -281,20 +503,263 @@ async function exportAll() {
   }
 }
 
-function clearPhotos() {
+function getAudioContextConstructor() {
+  return window.AudioContext || window.webkitAudioContext;
+}
+
+function ensureAudioGraph(item) {
+  if (item.audioGraph) return item.audioGraph;
+  const AudioContextConstructor = getAudioContextConstructor();
+  if (!AudioContextConstructor) throw new Error("This browser can’t preserve the video audio.");
+  const audioContext = new AudioContextConstructor();
+  const source = audioContext.createMediaElementSource(item.video);
+  const destination = audioContext.createMediaStreamDestination();
+  source.connect(destination);
+  item.audioGraph = { context: audioContext, source, destination, monitorConnected: false };
+  return item.audioGraph;
+}
+
+function setAudioMonitor(graph, enabled) {
+  if (enabled === graph.monitorConnected) return;
+  if (enabled) {
+    graph.source.connect(graph.context.destination);
+    graph.monitorConnected = true;
+    return;
+  }
+  try {
+    graph.source.disconnect(graph.context.destination);
+  } catch (error) {
+    // The monitor can already be disconnected on some WebKit versions.
+  }
+  graph.monitorConnected = false;
+}
+
+function supportedVideoMimeType() {
+  const candidates = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm"
+  ];
+  if (!MediaRecorder.isTypeSupported) return "video/mp4";
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+function createMediaRecorder(stream, mimeType) {
+  const options = [
+    { mimeType, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000 },
+    { mimeType },
+    {}
+  ];
+  for (const option of options) {
+    const cleaned = { ...option };
+    if (!cleaned.mimeType) delete cleaned.mimeType;
+    try {
+      return new MediaRecorder(stream, cleaned);
+    } catch (error) {
+      // Try a less constrained recorder configuration.
+    }
+  }
+  throw new Error("This browser couldn’t start the video encoder.");
+}
+
+function abortError() {
+  try {
+    return new DOMException("Video export canceled.", "AbortError");
+  } catch (error) {
+    const fallback = new Error("Video export canceled.");
+    fallback.name = "AbortError";
+    return fallback;
+  }
+}
+
+function updateExportProgress(video) {
+  const duration = video.duration || 1;
+  const ratio = Math.min(1, Math.max(0, video.currentTime / duration));
+  elements.exportProgressBar.value = ratio;
+  elements.exportProgressTime.textContent = `${Math.round(ratio * 100)}%`;
+  elements.exportProgressLabel.textContent = `Creating video · ${formatTime(video.currentTime)} / ${formatTime(duration)}`;
+}
+
+async function makeVideoOutput(item) {
+  const snapshot = { format: state.format, backdrop: state.backdrop, shade: state.shade };
+  const audioGraph = ensureAudioGraph(item);
+  setAudioMonitor(audioGraph, false);
+  const resumePromise = audioGraph.context.resume();
+  const exportCanvas = document.createElement("canvas");
+  item.video.pause();
+  item.video.currentTime = 0;
+  renderItem(item, exportCanvas, true, snapshot);
+
+  const canvasStream = exportCanvas.captureStream(VIDEO_FRAME_RATE);
+  const outputStream = new MediaStream([
+    ...canvasStream.getVideoTracks(),
+    ...audioGraph.destination.stream.getAudioTracks()
+  ]);
+  const requestedMime = supportedVideoMimeType();
+  const recorder = createMediaRecorder(outputStream, requestedMime);
+  const chunks = [];
+  let recorderFailure = null;
+  let drawing = true;
+  let cancelTimer = 0;
+  let rejectOnRecorderError = null;
+  const recorderError = new Promise((resolve, reject) => { rejectOnRecorderError = reject; });
+  const recorderStopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
+
+  recorder.addEventListener("dataavailable", (event) => {
+    if (event.data?.size) chunks.push(event.data);
+  });
+  recorder.addEventListener("error", (event) => {
+    recorderFailure = event.error || new Error("The video encoder stopped unexpectedly.");
+    item.video.pause();
+    rejectOnRecorderError(recorderFailure);
+  });
+
+  const drawFrame = () => {
+    if (!drawing) return;
+    renderItem(item, exportCanvas, true, snapshot);
+    updateExportProgress(item.video);
+    if (typeof item.video.requestVideoFrameCallback === "function") {
+      item.video.requestVideoFrameCallback(drawFrame);
+    } else {
+      requestAnimationFrame(drawFrame);
+    }
+  };
+
+  const playbackComplete = new Promise((resolve, reject) => {
+    const onEnded = () => {
+      window.clearInterval(cancelTimer);
+      resolve();
+    };
+    item.video.addEventListener("ended", onEnded, { once: true });
+    cancelTimer = window.setInterval(() => {
+      if (!state.cancelExport) return;
+      window.clearInterval(cancelTimer);
+      item.video.removeEventListener("ended", onEnded);
+      reject(abortError());
+    }, 100);
+  });
+
+  state.cancelExport = false;
+  elements.exportProgressBar.value = 0;
+  elements.exportProgressTime.textContent = "0%";
+  recorder.start(1000);
+  drawFrame();
+  const playPromise = item.video.play();
+
+  let operationError = null;
+  try {
+    await Promise.all([resumePromise, playPromise]);
+    await Promise.race([playbackComplete, recorderError]);
+  } catch (error) {
+    operationError = error;
+  } finally {
+    window.clearInterval(cancelTimer);
+    drawing = false;
+    item.video.pause();
+    if (recorder.state !== "inactive") recorder.stop();
+    await Promise.race([
+      recorderStopped,
+      new Promise((resolve) => window.setTimeout(resolve, 2500))
+    ]);
+    canvasStream.getTracks().forEach((track) => track.stop());
+    setAudioMonitor(audioGraph, true);
+    item.video.currentTime = 0;
+    schedulePreview();
+  }
+
+  if (operationError) throw operationError;
+  if (recorderFailure) throw recorderFailure;
+  if (!chunks.length) throw new Error("The browser didn’t produce a video file.");
+
+  const mimeType = recorder.mimeType || requestedMime || "video/mp4";
+  const extension = mimeType.includes("webm") ? "webm" : "mp4";
+  const blob = new Blob(chunks, { type: mimeType });
+  const fileName = `framepost-${FORMATS[snapshot.format].label}-video.${extension}`;
+  return new File([blob], fileName, { type: mimeType, lastModified: Date.now() });
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function releaseVideoResult() {
+  if (state.lastVideoUrl) URL.revokeObjectURL(state.lastVideoUrl);
+  state.lastVideoUrl = "";
+  state.lastVideoFile = null;
+  elements.videoResultPreview.removeAttribute("src");
+  elements.videoResultPreview.load();
+}
+
+function showVideoResult(file) {
+  releaseVideoResult();
+  state.lastVideoFile = file;
+  state.lastVideoUrl = URL.createObjectURL(file);
+  elements.videoResultPreview.src = state.lastVideoUrl;
+  const format = FORMATS[state.format];
+  const container = file.type.includes("webm") ? "WebM" : "MP4";
+  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${container} · ${formatBytes(file.size)}`;
+  elements.videoResultDialog.showModal();
+}
+
+async function exportVideo() {
+  if (!state.video || state.busy) return;
+  setBusy(true, "Preparing video export…");
+  elements.exportProgress.hidden = false;
+  elements.exportProgressLabel.textContent = "Creating video…";
+  try {
+    const file = await makeVideoOutput(state.video);
+    updateExportProgress({ currentTime: 1, duration: 1 });
+    showVideoResult(file);
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      showToast("Video export canceled.");
+    } else {
+      showToast(error?.message || "Couldn’t export this video.", 5000);
+    }
+  } finally {
+    elements.exportProgress.hidden = true;
+    state.cancelExport = false;
+    setBusy(false);
+  }
+}
+
+function cleanupVideo(item) {
+  if (!item) return;
+  item.video.pause();
+  if (item.audioGraph) {
+    try { item.audioGraph.source.disconnect(); } catch (error) { /* Already disconnected. */ }
+    item.audioGraph.context.close().catch(() => {});
+  }
+  item.video.remove();
+  URL.revokeObjectURL(item.url);
+}
+
+function clearMedia() {
+  if (state.busy) return;
   state.photos.forEach((photo) => URL.revokeObjectURL(photo.url));
+  cleanupVideo(state.video);
+  releaseVideoResult();
   state.photos = [];
+  state.video = null;
+  state.mode = null;
   state.selectedIndex = 0;
+  state.format = "portrait";
+  selectOption(elements.formatOptions, ".segment", state.format, "format");
   elements.thumbnails.replaceChildren();
   context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
   updateLayout();
 }
 
-elements.inputs.forEach((input) => input.addEventListener("change", (event) => addFiles(event.target.files)));
+elements.photoInputEmpty.addEventListener("change", (event) => addPhotoFiles(event.target.files));
+elements.photoInputAdd.addEventListener("change", (event) => addPhotoFiles(event.target.files));
+elements.videoInputEmpty.addEventListener("change", (event) => loadVideoFile(event.target.files));
 
 elements.formatOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-format]");
-  if (!button) return;
+  if (!button || state.busy) return;
   state.format = button.dataset.format;
   selectOption(elements.formatOptions, ".segment", state.format, "format");
   schedulePreview();
@@ -302,7 +767,7 @@ elements.formatOptions.addEventListener("click", (event) => {
 
 elements.backdropOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-backdrop]");
-  if (!button) return;
+  if (!button || state.busy) return;
   state.backdrop = button.dataset.backdrop;
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
   elements.shadeControl.hidden = state.backdrop !== "blur";
@@ -315,13 +780,55 @@ elements.shadeRange.addEventListener("input", () => {
   schedulePreview();
 });
 
-elements.shareAllButton.addEventListener("click", exportAll);
-elements.saveCurrentButton.addEventListener("click", exportCurrent);
-elements.clearButton.addEventListener("click", clearPhotos);
+elements.playPauseButton.addEventListener("click", toggleVideoPlayback);
+elements.videoSeek.addEventListener("input", () => {
+  if (!state.video || state.busy) return;
+  state.video.video.currentTime = Number(elements.videoSeek.value);
+  schedulePreview();
+});
+
+elements.shareAllButton.addEventListener("click", () => {
+  if (state.mode === "video") exportVideo();
+  else exportAllPhotos();
+});
+elements.saveCurrentButton.addEventListener("click", exportCurrentPhoto);
+elements.cancelExportButton.addEventListener("click", () => {
+  state.cancelExport = true;
+  state.video?.video.pause();
+});
+elements.clearButton.addEventListener("click", clearMedia);
+
 elements.helpButton.addEventListener("click", () => elements.installDialog.showModal());
 elements.closeDialog.addEventListener("click", () => elements.installDialog.close());
 elements.installDialog.addEventListener("click", (event) => {
   if (event.target === elements.installDialog) elements.installDialog.close();
+});
+
+elements.closeResultDialog.addEventListener("click", () => {
+  elements.videoResultPreview.pause();
+  elements.videoResultDialog.close();
+});
+elements.videoResultDialog.addEventListener("click", (event) => {
+  if (event.target === elements.videoResultDialog) {
+    elements.videoResultPreview.pause();
+    elements.videoResultDialog.close();
+  }
+});
+elements.shareVideoButton.addEventListener("click", async () => {
+  if (!state.lastVideoFile) return;
+  try {
+    if (!(await shareFiles([state.lastVideoFile], "FramePost video", "Portrait video from FramePost"))) {
+      downloadFile(state.lastVideoFile);
+      showToast("Saved to your Downloads.");
+    }
+  } catch (error) {
+    if (error?.name !== "AbortError") showToast("Couldn’t open the share sheet.");
+  }
+});
+elements.downloadVideoButton.addEventListener("click", () => {
+  if (!state.lastVideoFile) return;
+  downloadFile(state.lastVideoFile);
+  showToast("Saved to your Downloads.");
 });
 
 window.addEventListener("beforeinstallprompt", (event) => {
@@ -339,7 +846,11 @@ elements.installButton.addEventListener("click", async () => {
   elements.installDialog.close();
 });
 
-window.addEventListener("pagehide", () => state.photos.forEach((photo) => URL.revokeObjectURL(photo.url)));
+window.addEventListener("pagehide", () => {
+  state.photos.forEach((photo) => URL.revokeObjectURL(photo.url));
+  cleanupVideo(state.video);
+  releaseVideoResult();
+});
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));

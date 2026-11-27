@@ -1,7 +1,7 @@
 {
-  "name": "FramePost — Instagram Photo Formatter",
+  "name": "FramePost — Photo & Video Formatter",
   "short_name": "FramePost",
-  "description": "Format full-frame photos for Instagram without cropping.",
+  "description": "Format photos and portrait videos for Instagram, Reels, and TikTok without cropping.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
