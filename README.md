@@ -17,6 +17,7 @@ Reels, and TikTok without cropping the original frame.
 - Adjustable backdrop shading
 - Batch sharing on supported phones, with download fallback
 - Progressive Web App support for Add to Home Screen
+- Network-first app navigation and forced service-worker update checks
 - Local-only media processing: selected photos and videos are never uploaded
 - No dependencies, analytics, accounts, or backend
 
