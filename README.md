@@ -11,6 +11,8 @@ Reels, and TikTok without cropping the original frame.
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
 - Preserves the video's audio and exports MP4 on Safari
 - Real-time, on-device video rendering with progress and cancellation
+- Robust iPhone screen-recording detection, including MOV files without a MIME type
+- Muted decode warmup for screen recordings that otherwise stall in iOS Safari
 - Fill crop plus blurred, black, and white framing options
 - Adjustable backdrop shading
 - Batch sharing on supported phones, with download fallback
@@ -60,4 +62,6 @@ Render can also read `render.yaml` through **New → Blueprint**, which fills in
 
 Photo and video rendering occurs inside the browser with the Canvas,
 MediaRecorder, and Web Audio APIs. Video exports run in real time and are best
-suited to clips up to five minutes; keep the app open until the export finishes.
+suited to clips up to five minutes; longer videos can be opened and previewed,
+but must be trimmed to five minutes or less before export. Keep the app open
+until the export finishes.

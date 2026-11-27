@@ -138,11 +138,15 @@ function updateLayout() {
   if (videoMode) syncVideoControls();
 }
 
-function waitForVideoReady(video, readyState = 1) {
+function waitForVideoReady(video, readyState = 1, timeoutMs = 20000) {
   if (video.readyState >= readyState) return Promise.resolve();
-  const eventName = readyState >= 2 ? "loadeddata" : "loadedmetadata";
+  const eventNames = readyState >= 2
+    ? ["loadeddata", "canplay", "canplaythrough"]
+    : ["loadedmetadata", "durationchange"];
   return new Promise((resolve, reject) => {
+    let timeout = 0;
     const onReady = () => {
+      if (video.readyState < readyState) return;
       cleanup();
       resolve();
     };
@@ -150,12 +154,19 @@ function waitForVideoReady(video, readyState = 1) {
       cleanup();
       reject(new Error("This video couldn’t be opened."));
     };
+    const onTimeout = () => {
+      cleanup();
+      reject(new Error("The video took too long to open. Make sure it is downloaded to your iPhone, then try again."));
+    };
     const cleanup = () => {
-      video.removeEventListener(eventName, onReady);
+      window.clearTimeout(timeout);
+      eventNames.forEach((eventName) => video.removeEventListener(eventName, onReady));
       video.removeEventListener("error", onError);
     };
-    video.addEventListener(eventName, onReady, { once: true });
+    eventNames.forEach((eventName) => video.addEventListener(eventName, onReady));
     video.addEventListener("error", onError, { once: true });
+    timeout = window.setTimeout(onTimeout, timeoutMs);
+    onReady();
   });
 }
 
@@ -183,13 +194,23 @@ async function decodeVideo(file) {
   video.src = url;
   video.preload = "auto";
   video.playsInline = true;
+  video.muted = true;
+  video.defaultMuted = true;
   video.setAttribute("playsinline", "");
+  video.setAttribute("muted", "");
   document.body.append(video);
+  video.load();
   try {
     await waitForVideoReady(video, 1);
     if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error("This video has an unreadable duration.");
-    if (video.duration > MAX_VIDEO_SECONDS) throw new Error("Choose a video that is 5 minutes or shorter.");
-    await waitForVideoReady(video, 2);
+    const warmupPlayback = video.play().catch(() => null);
+    await waitForVideoReady(video, 2, 30000);
+    video.pause();
+    await warmupPlayback;
+    video.currentTime = 0;
+    video.muted = false;
+    video.defaultMuted = false;
+    video.removeAttribute("muted");
     const item = { id: makeId(), kind: "video", file, url, video, audioGraph: null };
     wireVideoPreview(item);
     return item;
@@ -198,6 +219,12 @@ async function decodeVideo(file) {
     URL.revokeObjectURL(url);
     throw error;
   }
+}
+
+function isLikelyVideoFile(file) {
+  if (!file) return false;
+  if ((file.type || "").toLowerCase().startsWith("video/")) return true;
+  return /\.(mov|mp4|m4v|webm)$/i.test(file.name || "");
 }
 
 async function addPhotoFiles(fileList) {
@@ -225,8 +252,12 @@ async function addPhotoFiles(fileList) {
 }
 
 async function loadVideoFile(fileList) {
-  const file = Array.from(fileList).find((candidate) => candidate.type.startsWith("video/"));
-  if (!file) return;
+  const candidates = Array.from(fileList || []);
+  const file = candidates.find(isLikelyVideoFile) || candidates[0];
+  if (!file) {
+    showToast("Choose a video from Photos or Files.", 4200);
+    return;
+  }
   setBusy(true, "Opening video…");
   try {
     state.video = await decodeVideo(file);
@@ -239,8 +270,9 @@ async function loadVideoFile(fileList) {
     updateLayout();
     schedulePreview();
   } catch (error) {
-    showToast(error?.message || "Couldn’t open this video.", 4200);
+    showToast(error?.message || "Couldn’t open this video.", 7000);
   } finally {
+    elements.videoInputEmpty.value = "";
     setBusy(false);
   }
 }
@@ -715,6 +747,10 @@ function showVideoResult(file) {
 
 async function exportVideo() {
   if (!state.video || state.busy) return;
+  if (state.video.video.duration > MAX_VIDEO_SECONDS) {
+    showToast(`This video is ${formatTime(state.video.video.duration)}. Trim it to 5:00 or shorter before exporting.`, 7000);
+    return;
+  }
   setBusy(true, "Preparing video export…");
   elements.exportProgress.hidden = false;
   elements.exportProgressLabel.textContent = "Creating video…";
