@@ -3,7 +3,7 @@
   "short_name": "FramePost",
   "description": "Format photos and portrait videos for Instagram, Reels, and TikTok without cropping.",
   "id": "./",
-  "start_url": "./?app=framepost-v8",
+  "start_url": "./?app=framepost-v9",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0d0c12",

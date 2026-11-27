@@ -9,6 +9,8 @@ const FORMATS = {
 
 const MAX_PHOTOS = 20;
 const MAX_VIDEO_SECONDS = 5 * 60;
+// A steady 30 fps is more reliable than an uneven 60 fps while Safari is
+// decoding, resizing, compositing, and encoding a 1080 x 1920 canvas at once.
 const VIDEO_FRAME_RATE = 30;
 
 const state = {
@@ -432,7 +434,11 @@ function startPreviewPlaybackLoop(item) {
   const token = ++state.previewPlaybackToken;
   const paint = () => {
     if (token !== state.previewPlaybackToken || item !== state.video || item.video.paused || item.video.ended) return;
-    schedulePreview();
+    // requestVideoFrameCallback already runs when a decoded frame is ready.
+    // Sending it through schedulePreview() added a second animation-frame wait;
+    // on fast videos, the next callback could cancel that pending paint.
+    renderItem(item);
+    syncVideoControls();
     if (typeof item.video.requestVideoFrameCallback === "function") {
       item.video.requestVideoFrameCallback(paint);
     } else {
@@ -634,8 +640,9 @@ async function makeVideoOutput(item) {
   renderItem(item, exportCanvas, true, snapshot);
 
   const canvasStream = exportCanvas.captureStream(VIDEO_FRAME_RATE);
+  const canvasVideoTrack = canvasStream.getVideoTracks()[0];
   const outputStream = new MediaStream([
-    ...canvasStream.getVideoTracks(),
+    canvasVideoTrack,
     ...audioGraph.destination.stream.getAudioTracks()
   ]);
   const requestedMime = supportedVideoMimeType();
@@ -643,6 +650,7 @@ async function makeVideoOutput(item) {
   const chunks = [];
   let recorderFailure = null;
   let drawing = true;
+  let lastDrawnAt = Number.NEGATIVE_INFINITY;
   let cancelTimer = 0;
   let rejectOnRecorderError = null;
   const recorderError = new Promise((resolve, reject) => { rejectOnRecorderError = reject; });
@@ -657,15 +665,16 @@ async function makeVideoOutput(item) {
     rejectOnRecorderError(recorderFailure);
   });
 
-  const drawFrame = () => {
+  const drawFrame = (now = performance.now()) => {
     if (!drawing) return;
-    renderItem(item, exportCanvas, true, snapshot);
-    updateExportProgress(item.video);
-    if (typeof item.video.requestVideoFrameCallback === "function") {
-      item.video.requestVideoFrameCallback(drawFrame);
-    } else {
-      requestAnimationFrame(drawFrame);
+    const frameIntervalMs = 1000 / VIDEO_FRAME_RATE;
+    const due = !Number.isFinite(lastDrawnAt) || now - lastDrawnAt >= frameIntervalMs * 0.85;
+    if (due) {
+      renderItem(item, exportCanvas, true, snapshot);
+      lastDrawnAt = now;
+      updateExportProgress(item.video);
     }
+    requestAnimationFrame(drawFrame);
   };
 
   const playbackComplete = new Promise((resolve, reject) => {
@@ -741,7 +750,7 @@ function showVideoResult(file) {
   elements.videoResultPreview.src = state.lastVideoUrl;
   const format = FORMATS[state.format];
   const container = file.type.includes("webm") ? "WebM" : "MP4";
-  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${container} · ${formatBytes(file.size)}`;
+  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · Smooth ${VIDEO_FRAME_RATE} FPS · ${container} · ${formatBytes(file.size)}`;
   elements.videoResultDialog.showModal();
 }
 
