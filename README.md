@@ -8,9 +8,10 @@ Reels, and TikTok without cropping the original frame.
 - Up to 20 photos at once
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
+- Edge-to-edge Fill mode that center-crops landscape video for portrait screens
 - Preserves the video's audio and exports MP4 on Safari
 - Real-time, on-device video rendering with progress and cancellation
-- Blurred, black, and white backdrops
+- Fill crop plus blurred, black, and white framing options
 - Adjustable backdrop shading
 - Batch sharing on supported phones, with download fallback
 - Progressive Web App support for Add to Home Screen

@@ -93,10 +93,11 @@
             <div class="section-heading compact">
               <div>
                 <span class="section-kicker">BACKDROP</span>
-                <h2>Fill the extra space</h2>
+                <h2>Choose the framing</h2>
               </div>
             </div>
             <div class="backdrop-options" id="backdropOptions" role="radiogroup" aria-label="Backdrop style">
+              <button class="backdrop-option" type="button" data-backdrop="fill" role="radio" aria-checked="false"><span class="swatch fill-swatch"></span><span>Fill</span></button>
               <button class="backdrop-option active" type="button" data-backdrop="blur" role="radio" aria-checked="true"><span class="swatch blur-swatch"></span><span>Blur</span></button>
               <button class="backdrop-option" type="button" data-backdrop="black" role="radio" aria-checked="false"><span class="swatch black-swatch"></span><span>Black</span></button>
               <button class="backdrop-option" type="button" data-backdrop="white" role="radio" aria-checked="false"><span class="swatch white-swatch"></span><span>White</span></button>
@@ -120,8 +121,8 @@
           </div>
 
           <div class="video-hint" id="videoHint" hidden>
-            <strong>Real-time export</strong>
-            <span>Keep FramePost open while it renders. Audio stays with the clip. Best for videos up to 5 minutes.</span>
+            <strong>Portrait fill</strong>
+            <span>Fill enlarges and center-crops the left and right edges. Keep FramePost open while it renders; audio stays with the clip.</span>
           </div>
 
           <div class="export-progress" id="exportProgress" hidden role="status" aria-live="polite">

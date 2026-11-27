@@ -231,7 +231,10 @@ async function loadVideoFile(fileList) {
   try {
     state.video = await decodeVideo(file);
     state.format = "story";
+    state.backdrop = "fill";
     selectOption(elements.formatOptions, ".segment", state.format, "format");
+    selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
+    elements.shadeControl.hidden = true;
     mediaInputs.forEach((input) => { input.value = ""; });
     updateLayout();
     schedulePreview();
@@ -329,6 +332,12 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
   const ctx = targetCanvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
+
+  if (settings.backdrop === "fill") {
+    const cover = getCoverRect(source, output.width, output.height);
+    ctx.drawImage(source, cover.x, cover.y, cover.width, cover.height);
+    return targetCanvas;
+  }
 
   if (settings.backdrop === "blur") {
     drawBlurredBackdrop(ctx, source, output.width, output.height, targetCanvas);
@@ -747,7 +756,10 @@ function clearMedia() {
   state.mode = null;
   state.selectedIndex = 0;
   state.format = "portrait";
+  state.backdrop = "blur";
   selectOption(elements.formatOptions, ".segment", state.format, "format");
+  selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
+  elements.shadeControl.hidden = false;
   elements.thumbnails.replaceChildren();
   context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
   updateLayout();

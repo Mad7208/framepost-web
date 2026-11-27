@@ -1,4 +1,4 @@
-const CACHE_NAME = "framepost-v4";
+const CACHE_NAME = "framepost-v5";
 const APP_SHELL = [
   "./",
   "index.html",
