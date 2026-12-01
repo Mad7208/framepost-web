@@ -108,19 +108,6 @@
               <input id="shadeRange" type="range" min="0" max="70" value="36" />
             </div>
 
-            <div class="frame-rate-control" id="frameRateControl" hidden>
-              <div class="divider"></div>
-              <div class="section-heading compact">
-                <div>
-                  <span class="section-kicker">FRAME RATE</span>
-                  <h2>Choose frame rate</h2>
-                </div>
-              </div>
-              <div class="segmented frame-rate-options" id="frameRateOptions" role="radiogroup" aria-label="Video frame rate">
-                <button class="segment frame-rate-option" type="button" data-frame-rate="30" role="radio" aria-checked="false"><strong>30 FPS</strong><span>Standard</span></button>
-                <button class="segment frame-rate-option active" type="button" data-frame-rate="60" role="radio" aria-checked="true"><strong>60 FPS</strong><span>Smooth</span></button>
-              </div>
-            </div>
           </div>
 
           <div class="action-stack">
@@ -135,8 +122,8 @@
           </div>
 
           <div class="video-hint" id="videoHint" hidden>
-            <strong>60 FPS export</strong>
-            <span>60 FPS is selected by default. Fill is fastest; Blur takes more processing. Keep FramePost open while clips up to 5 minutes render.</span>
+            <strong>Matches the source frame rate</strong>
+            <span>FramePost preserves every source frame and its timing instead of recording in real time. A 60 FPS clip stays 60 FPS; a 30 FPS clip stays 30 FPS.</span>
           </div>
 
           <div class="export-progress" id="exportProgress" hidden role="status" aria-live="polite">

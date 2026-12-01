@@ -9,7 +9,7 @@ const FORMATS = {
 
 const MAX_PHOTOS = 20;
 const MAX_VIDEO_SECONDS = 5 * 60;
-const DEFAULT_VIDEO_FRAME_RATE = 60;
+const FALLBACK_VIDEO_FRAME_RATE = 30;
 
 const state = {
   photos: [],
@@ -19,12 +19,12 @@ const state = {
   format: "portrait",
   backdrop: "blur",
   shade: 0.36,
-  videoFrameRate: DEFAULT_VIDEO_FRAME_RATE,
   busy: false,
   cancelExport: false,
   deferredInstallPrompt: null,
   renderRequest: 0,
   previewPlaybackToken: 0,
+  activeConversion: null,
   lastVideoFile: null,
   lastVideoUrl: ""
 };
@@ -45,8 +45,6 @@ const elements = {
   videoTime: document.querySelector("#videoTime"),
   formatOptions: document.querySelector("#formatOptions"),
   backdropOptions: document.querySelector("#backdropOptions"),
-  frameRateControl: document.querySelector("#frameRateControl"),
-  frameRateOptions: document.querySelector("#frameRateOptions"),
   shadeControl: document.querySelector("#shadeControl"),
   shadeRange: document.querySelector("#shadeRange"),
   shadeValue: document.querySelector("#shadeValue"),
@@ -79,6 +77,12 @@ const elements = {
 const context = elements.canvas.getContext("2d", { alpha: false });
 const mediaInputs = [elements.photoInputEmpty, elements.photoInputAdd, elements.videoInputEmpty];
 let toastTimer = 0;
+let mediabunnyModulePromise = null;
+
+function getMediabunny() {
+  mediabunnyModulePromise ||= import("./vendor/mediabunny-1.66.5.mjs");
+  return mediabunnyModulePromise;
+}
 
 function makeId() {
   return crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -93,7 +97,6 @@ function setBusy(isBusy, message = "Working…") {
   mediaInputs.forEach((input) => { input.disabled = isBusy; });
   elements.formatOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
-  elements.frameRateOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.shadeRange.disabled = isBusy;
   if (isBusy) {
     showToast(message, 10000);
@@ -130,7 +133,6 @@ function updateLayout() {
   elements.thumbnails.hidden = videoMode;
   elements.videoControls.hidden = !videoMode;
   elements.videoHint.hidden = !videoMode;
-  elements.frameRateControl.hidden = !videoMode;
   elements.saveCurrentButton.hidden = videoMode;
   elements.actionStack.classList.toggle("single", videoMode);
   elements.shareAllLabel.textContent = videoMode
@@ -268,10 +270,8 @@ async function loadVideoFile(fileList) {
     state.video = await decodeVideo(file);
     state.format = "story";
     state.backdrop = "fill";
-    state.videoFrameRate = DEFAULT_VIDEO_FRAME_RATE;
     selectOption(elements.formatOptions, ".segment", state.format, "format");
     selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
-    selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
     elements.shadeControl.hidden = true;
     mediaInputs.forEach((input) => { input.value = ""; });
     updateLayout();
@@ -393,6 +393,58 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
   ctx.shadowBlur = Math.max(10, output.width * 0.022);
   ctx.shadowOffsetY = Math.max(4, output.width * 0.009);
   ctx.drawImage(source, fit.x, fit.y, fit.width, fit.height);
+  ctx.restore();
+  return targetCanvas;
+}
+
+function renderVideoSample(sample, targetCanvas, settings) {
+  const format = FORMATS[settings.format];
+  if (targetCanvas.width !== format.width || targetCanvas.height !== format.height) {
+    targetCanvas.width = format.width;
+    targetCanvas.height = format.height;
+  }
+  const ctx = targetCanvas.getContext("2d", { alpha: false });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const sourceSize = { width: sample.displayWidth, height: sample.displayHeight };
+
+  if (settings.backdrop === "fill") {
+    const cover = getCoverRect(sourceSize, format.width, format.height);
+    sample.draw(ctx, cover.x, cover.y, cover.width, cover.height);
+    return targetCanvas;
+  }
+
+  if (settings.backdrop === "blur") {
+    const sampleWidth = Math.min(180, format.width);
+    const sampleHeight = Math.max(1, Math.round(sampleWidth * format.height / format.width));
+    const buffer = targetCanvas._framePostBlurBuffer || document.createElement("canvas");
+    targetCanvas._framePostBlurBuffer = buffer;
+    if (buffer.width !== sampleWidth || buffer.height !== sampleHeight) {
+      buffer.width = sampleWidth;
+      buffer.height = sampleHeight;
+    }
+    const bufferContext = buffer.getContext("2d", { alpha: false });
+    const cover = getCoverRect(sourceSize, sampleWidth, sampleHeight, 4);
+    bufferContext.clearRect(0, 0, sampleWidth, sampleHeight);
+    sample.draw(bufferContext, cover.x, cover.y, cover.width, cover.height);
+    const bleed = Math.max(14, Math.round(format.width * 0.035));
+    ctx.save();
+    ctx.filter = `blur(${Math.max(10, Math.round(format.width * 0.016))}px)`;
+    ctx.drawImage(buffer, -bleed, -bleed, format.width + bleed * 2, format.height + bleed * 2);
+    ctx.restore();
+    ctx.fillStyle = `rgba(0, 0, 0, ${settings.shade})`;
+    ctx.fillRect(0, 0, format.width, format.height);
+  } else {
+    ctx.fillStyle = settings.backdrop === "white" ? "#ffffff" : "#000000";
+    ctx.fillRect(0, 0, format.width, format.height);
+  }
+
+  const fit = getFitRect(sourceSize, format.width, format.height);
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+  ctx.shadowBlur = Math.max(10, format.width * 0.022);
+  ctx.shadowOffsetY = Math.max(4, format.width * 0.009);
+  sample.draw(ctx, fit.x, fit.y, fit.width, fit.height);
   ctx.restore();
   return targetCanvas;
 }
@@ -635,13 +687,8 @@ function updateExportProgress(video) {
   elements.exportProgressLabel.textContent = `Creating video · ${formatTime(video.currentTime)} / ${formatTime(duration)}`;
 }
 
-async function makeVideoOutput(item) {
-  const snapshot = {
-    format: state.format,
-    backdrop: state.backdrop,
-    shade: state.shade,
-    frameRate: state.videoFrameRate
-  };
+async function makeRealtimeVideoOutput(item, sourceFrameRate = FALLBACK_VIDEO_FRAME_RATE) {
+  const snapshot = { format: state.format, backdrop: state.backdrop, shade: state.shade, frameRate: sourceFrameRate };
   const audioGraph = ensureAudioGraph(item);
   setAudioMonitor(audioGraph, false);
   const resumePromise = audioGraph.context.resume();
@@ -743,7 +790,88 @@ async function makeVideoOutput(item) {
   const blob = new Blob(chunks, { type: mimeType });
   const fileName = `framepost-${FORMATS[snapshot.format].label}-video.${extension}`;
   const file = new File([blob], fileName, { type: mimeType, lastModified: Date.now() });
-  return { file, frameRate: snapshot.frameRate };
+  return { file, frameRate: snapshot.frameRate, encoder: "Compatibility" };
+}
+
+async function makePreciseVideoOutput(item) {
+  const {
+    ALL_FORMATS,
+    BlobSource,
+    BufferTarget,
+    Conversion,
+    Input,
+    Mp4OutputFormat,
+    Output,
+    Quality
+  } = await getMediabunny();
+  const snapshot = {
+    format: state.format,
+    backdrop: state.backdrop,
+    shade: state.shade
+  };
+  const format = FORMATS[snapshot.format];
+  const processingCanvas = document.createElement("canvas");
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(item.file) });
+  const videoTrack = await input.getPrimaryVideoTrack();
+  if (!videoTrack) throw new Error("This file doesn’t contain a video track.");
+  const frameRateMetrics = await videoTrack.computeFrameRateMetrics();
+  const sourceFrameRate = frameRateMetrics.bestGuessFrameRate || FALLBACK_VIDEO_FRAME_RATE;
+  const target = new BufferTarget();
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: "in-memory" }),
+    target
+  });
+  const conversion = await Conversion.init({
+    input,
+    output,
+    tracks: "primary",
+    video: {
+      codec: "avc",
+      quality: new Quality({ bitrate: sourceFrameRate >= 50 ? 12_000_000 : 8_000_000 }),
+      hardwareAcceleration: "prefer-hardware",
+      keyFrameInterval: 2,
+      forceTranscode: true,
+      processedWidth: format.width,
+      processedHeight: format.height,
+      process: (sample) => renderVideoSample(sample, processingCanvas, snapshot)
+    }
+  });
+
+  if (!conversion.isValid) {
+    const reasons = conversion.discardedTracks.map(({ reason }) => reason).join(", ");
+    input.dispose();
+    throw new Error(`Frame-accurate export isn’t supported for this clip${reasons ? ` (${reasons})` : ""}.`);
+  }
+
+  state.activeConversion = conversion;
+  state.cancelExport = false;
+  conversion.onProgress = (progress) => {
+    const ratio = Math.min(1, Math.max(0, progress));
+    elements.exportProgressBar.value = ratio;
+    elements.exportProgressTime.textContent = `${Math.round(ratio * 100)}%`;
+    elements.exportProgressLabel.textContent = `Matching source frames · ${Math.round(ratio * 100)}%`;
+  };
+
+  try {
+    await conversion.execute();
+  } catch (error) {
+    if (state.cancelExport || error?.name === "ConversionCanceledError") throw abortError();
+    throw error;
+  } finally {
+    state.activeConversion = null;
+    input.dispose();
+  }
+
+  if (!target.buffer?.byteLength) throw new Error("The frame-accurate encoder didn’t produce a video file.");
+  const blob = new Blob([target.buffer], { type: "video/mp4" });
+  const fileName = `framepost-${format.label}-video.mp4`;
+  const file = new File([blob], fileName, { type: "video/mp4", lastModified: Date.now() });
+  return { file, frameRate: sourceFrameRate, encoder: "Source matched" };
+}
+
+async function makeVideoOutput(item) {
+  if (window.VideoEncoder && window.VideoDecoder) return makePreciseVideoOutput(item);
+  return makeRealtimeVideoOutput(item);
 }
 
 function formatBytes(bytes) {
@@ -759,14 +887,15 @@ function releaseVideoResult() {
   elements.videoResultPreview.load();
 }
 
-function showVideoResult(file, frameRate) {
+function showVideoResult(file, frameRate, encoder) {
   releaseVideoResult();
   state.lastVideoFile = file;
   state.lastVideoUrl = URL.createObjectURL(file);
   elements.videoResultPreview.src = state.lastVideoUrl;
   const format = FORMATS[state.format];
   const container = file.type.includes("webm") ? "WebM" : "MP4";
-  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${frameRate} FPS · ${container} · ${formatBytes(file.size)}`;
+  const roundedFrameRate = Math.round(frameRate * 100) / 100;
+  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${roundedFrameRate} FPS · ${encoder} · ${container} · ${formatBytes(file.size)}`;
   elements.videoResultDialog.showModal();
 }
 
@@ -782,7 +911,7 @@ async function exportVideo() {
   try {
     const result = await makeVideoOutput(state.video);
     updateExportProgress({ currentTime: 1, duration: 1 });
-    showVideoResult(result.file, result.frameRate);
+    showVideoResult(result.file, result.frameRate, result.encoder);
   } catch (error) {
     if (error?.name === "AbortError") {
       showToast("Video export canceled.");
@@ -818,10 +947,8 @@ function clearMedia() {
   state.selectedIndex = 0;
   state.format = "portrait";
   state.backdrop = "blur";
-  state.videoFrameRate = DEFAULT_VIDEO_FRAME_RATE;
   selectOption(elements.formatOptions, ".segment", state.format, "format");
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
-  selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
   elements.shadeControl.hidden = false;
   elements.thumbnails.replaceChildren();
   context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
@@ -849,13 +976,6 @@ elements.backdropOptions.addEventListener("click", (event) => {
   schedulePreview();
 });
 
-elements.frameRateOptions.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-frame-rate]");
-  if (!button || state.busy) return;
-  state.videoFrameRate = Number(button.dataset.frameRate);
-  selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
-});
-
 elements.shadeRange.addEventListener("input", () => {
   state.shade = Number(elements.shadeRange.value) / 100;
   elements.shadeValue.value = `${elements.shadeRange.value}%`;
@@ -877,6 +997,7 @@ elements.saveCurrentButton.addEventListener("click", exportCurrentPhoto);
 elements.cancelExportButton.addEventListener("click", () => {
   state.cancelExport = true;
   state.video?.video.pause();
+  state.activeConversion?.cancel().catch(() => {});
 });
 elements.clearButton.addEventListener("click", clearMedia);
 
