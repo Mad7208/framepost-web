@@ -9,9 +9,7 @@ const FORMATS = {
 
 const MAX_PHOTOS = 20;
 const MAX_VIDEO_SECONDS = 5 * 60;
-// A steady 30 fps is more reliable than an uneven 60 fps while Safari is
-// decoding, resizing, compositing, and encoding a 1080 x 1920 canvas at once.
-const VIDEO_FRAME_RATE = 30;
+const DEFAULT_VIDEO_FRAME_RATE = 60;
 
 const state = {
   photos: [],
@@ -21,6 +19,7 @@ const state = {
   format: "portrait",
   backdrop: "blur",
   shade: 0.36,
+  videoFrameRate: DEFAULT_VIDEO_FRAME_RATE,
   busy: false,
   cancelExport: false,
   deferredInstallPrompt: null,
@@ -46,6 +45,8 @@ const elements = {
   videoTime: document.querySelector("#videoTime"),
   formatOptions: document.querySelector("#formatOptions"),
   backdropOptions: document.querySelector("#backdropOptions"),
+  frameRateControl: document.querySelector("#frameRateControl"),
+  frameRateOptions: document.querySelector("#frameRateOptions"),
   shadeControl: document.querySelector("#shadeControl"),
   shadeRange: document.querySelector("#shadeRange"),
   shadeValue: document.querySelector("#shadeValue"),
@@ -92,6 +93,7 @@ function setBusy(isBusy, message = "Working…") {
   mediaInputs.forEach((input) => { input.disabled = isBusy; });
   elements.formatOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
+  elements.frameRateOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.shadeRange.disabled = isBusy;
   if (isBusy) {
     showToast(message, 10000);
@@ -128,6 +130,7 @@ function updateLayout() {
   elements.thumbnails.hidden = videoMode;
   elements.videoControls.hidden = !videoMode;
   elements.videoHint.hidden = !videoMode;
+  elements.frameRateControl.hidden = !videoMode;
   elements.saveCurrentButton.hidden = videoMode;
   elements.actionStack.classList.toggle("single", videoMode);
   elements.shareAllLabel.textContent = videoMode
@@ -265,8 +268,10 @@ async function loadVideoFile(fileList) {
     state.video = await decodeVideo(file);
     state.format = "story";
     state.backdrop = "fill";
+    state.videoFrameRate = DEFAULT_VIDEO_FRAME_RATE;
     selectOption(elements.formatOptions, ".segment", state.format, "format");
     selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
+    selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
     elements.shadeControl.hidden = true;
     mediaInputs.forEach((input) => { input.value = ""; });
     updateLayout();
@@ -433,7 +438,7 @@ function syncVideoControls() {
 function startPreviewPlaybackLoop(item) {
   const token = ++state.previewPlaybackToken;
   const paint = () => {
-    if (token !== state.previewPlaybackToken || item !== state.video || item.video.paused || item.video.ended) return;
+    if (token !== state.previewPlaybackToken || item !== state.video || item.video.paused || item.video.ended || state.busy) return;
     // requestVideoFrameCallback already runs when a decoded frame is ready.
     // Sending it through schedulePreview() added a second animation-frame wait;
     // on fast videos, the next callback could cancel that pending paint.
@@ -593,9 +598,10 @@ function supportedVideoMimeType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
 }
 
-function createMediaRecorder(stream, mimeType) {
+function createMediaRecorder(stream, mimeType, frameRate) {
+  const videoBitsPerSecond = frameRate >= 60 ? 12_000_000 : 8_000_000;
   const options = [
-    { mimeType, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000 },
+    { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192_000 },
     { mimeType },
     {}
   ];
@@ -630,7 +636,12 @@ function updateExportProgress(video) {
 }
 
 async function makeVideoOutput(item) {
-  const snapshot = { format: state.format, backdrop: state.backdrop, shade: state.shade };
+  const snapshot = {
+    format: state.format,
+    backdrop: state.backdrop,
+    shade: state.shade,
+    frameRate: state.videoFrameRate
+  };
   const audioGraph = ensureAudioGraph(item);
   setAudioMonitor(audioGraph, false);
   const resumePromise = audioGraph.context.resume();
@@ -639,18 +650,19 @@ async function makeVideoOutput(item) {
   item.video.currentTime = 0;
   renderItem(item, exportCanvas, true, snapshot);
 
-  const canvasStream = exportCanvas.captureStream(VIDEO_FRAME_RATE);
+  const canvasStream = exportCanvas.captureStream(snapshot.frameRate);
   const canvasVideoTrack = canvasStream.getVideoTracks()[0];
   const outputStream = new MediaStream([
     canvasVideoTrack,
     ...audioGraph.destination.stream.getAudioTracks()
   ]);
   const requestedMime = supportedVideoMimeType();
-  const recorder = createMediaRecorder(outputStream, requestedMime);
+  const recorder = createMediaRecorder(outputStream, requestedMime, snapshot.frameRate);
   const chunks = [];
   let recorderFailure = null;
   let drawing = true;
   let lastDrawnAt = Number.NEGATIVE_INFINITY;
+  let lastProgressAt = Number.NEGATIVE_INFINITY;
   let cancelTimer = 0;
   let rejectOnRecorderError = null;
   const recorderError = new Promise((resolve, reject) => { rejectOnRecorderError = reject; });
@@ -667,12 +679,15 @@ async function makeVideoOutput(item) {
 
   const drawFrame = (now = performance.now()) => {
     if (!drawing) return;
-    const frameIntervalMs = 1000 / VIDEO_FRAME_RATE;
+    const frameIntervalMs = 1000 / snapshot.frameRate;
     const due = !Number.isFinite(lastDrawnAt) || now - lastDrawnAt >= frameIntervalMs * 0.85;
     if (due) {
       renderItem(item, exportCanvas, true, snapshot);
       lastDrawnAt = now;
+    }
+    if (!Number.isFinite(lastProgressAt) || now - lastProgressAt >= 200) {
       updateExportProgress(item.video);
+      lastProgressAt = now;
     }
     requestAnimationFrame(drawFrame);
   };
@@ -727,7 +742,8 @@ async function makeVideoOutput(item) {
   const extension = mimeType.includes("webm") ? "webm" : "mp4";
   const blob = new Blob(chunks, { type: mimeType });
   const fileName = `framepost-${FORMATS[snapshot.format].label}-video.${extension}`;
-  return new File([blob], fileName, { type: mimeType, lastModified: Date.now() });
+  const file = new File([blob], fileName, { type: mimeType, lastModified: Date.now() });
+  return { file, frameRate: snapshot.frameRate };
 }
 
 function formatBytes(bytes) {
@@ -743,14 +759,14 @@ function releaseVideoResult() {
   elements.videoResultPreview.load();
 }
 
-function showVideoResult(file) {
+function showVideoResult(file, frameRate) {
   releaseVideoResult();
   state.lastVideoFile = file;
   state.lastVideoUrl = URL.createObjectURL(file);
   elements.videoResultPreview.src = state.lastVideoUrl;
   const format = FORMATS[state.format];
   const container = file.type.includes("webm") ? "WebM" : "MP4";
-  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · Smooth ${VIDEO_FRAME_RATE} FPS · ${container} · ${formatBytes(file.size)}`;
+  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${frameRate} FPS · ${container} · ${formatBytes(file.size)}`;
   elements.videoResultDialog.showModal();
 }
 
@@ -764,9 +780,9 @@ async function exportVideo() {
   elements.exportProgress.hidden = false;
   elements.exportProgressLabel.textContent = "Creating video…";
   try {
-    const file = await makeVideoOutput(state.video);
+    const result = await makeVideoOutput(state.video);
     updateExportProgress({ currentTime: 1, duration: 1 });
-    showVideoResult(file);
+    showVideoResult(result.file, result.frameRate);
   } catch (error) {
     if (error?.name === "AbortError") {
       showToast("Video export canceled.");
@@ -802,8 +818,10 @@ function clearMedia() {
   state.selectedIndex = 0;
   state.format = "portrait";
   state.backdrop = "blur";
+  state.videoFrameRate = DEFAULT_VIDEO_FRAME_RATE;
   selectOption(elements.formatOptions, ".segment", state.format, "format");
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
+  selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
   elements.shadeControl.hidden = false;
   elements.thumbnails.replaceChildren();
   context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
@@ -829,6 +847,13 @@ elements.backdropOptions.addEventListener("click", (event) => {
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
   elements.shadeControl.hidden = state.backdrop !== "blur";
   schedulePreview();
+});
+
+elements.frameRateOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-frame-rate]");
+  if (!button || state.busy) return;
+  state.videoFrameRate = Number(button.dataset.frameRate);
+  selectOption(elements.frameRateOptions, ".frame-rate-option", String(state.videoFrameRate), "frameRate");
 });
 
 elements.shadeRange.addEventListener("input", () => {

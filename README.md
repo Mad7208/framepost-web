@@ -10,7 +10,7 @@ Reels, and TikTok without cropping the original frame.
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
 - Preserves the video's audio and exports MP4 on Safari
-- Smooth preview and frame-paced 30 FPS export for iPhone screen recordings
+- 60 FPS video export by default, with a 30 FPS fallback option
 - Real-time, on-device video rendering with progress and cancellation
 - Robust iPhone screen-recording detection, including MOV files without a MIME type
 - Muted decode warmup for screen recordings that otherwise stall in iOS Safari
