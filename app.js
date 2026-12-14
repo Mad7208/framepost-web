@@ -10,10 +10,12 @@ const FORMATS = {
 const MAX_PHOTOS = 20;
 const MAX_VIDEO_SECONDS = 5 * 60;
 const FALLBACK_VIDEO_FRAME_RATE = 30;
+const MAX_GIF_SECONDS = 8;
 
 const state = {
   photos: [],
   video: null,
+  videoPurpose: "video",
   mode: null,
   selectedIndex: 0,
   format: "portrait",
@@ -26,7 +28,13 @@ const state = {
   previewPlaybackToken: 0,
   activeConversion: null,
   lastVideoFile: null,
-  lastVideoUrl: ""
+  lastVideoUrl: "",
+  gifStart: 0,
+  gifEnd: 1,
+  gifFps: 12,
+  gifWidth: 480,
+  lastGifFile: null,
+  lastGifUrl: ""
 };
 
 const elements = {
@@ -35,6 +43,7 @@ const elements = {
   photoInputEmpty: document.querySelector("#photoInputEmpty"),
   photoInputAdd: document.querySelector("#photoInputAdd"),
   videoInputEmpty: document.querySelector("#videoInputEmpty"),
+  gifInputEmpty: document.querySelector("#gifInputEmpty"),
   canvas: document.querySelector("#previewCanvas"),
   canvasStage: document.querySelector("#canvasStage"),
   count: document.querySelector("#photoCount"),
@@ -55,6 +64,15 @@ const elements = {
   saveCurrentLabel: document.querySelector("#saveCurrentButton span"),
   actionStack: document.querySelector(".action-stack"),
   videoHint: document.querySelector("#videoHint"),
+  gifHint: document.querySelector("#gifHint"),
+  gifControls: document.querySelector("#gifControls"),
+  gifDurationLabel: document.querySelector("#gifDurationLabel"),
+  gifStartRange: document.querySelector("#gifStartRange"),
+  gifStartValue: document.querySelector("#gifStartValue"),
+  gifEndRange: document.querySelector("#gifEndRange"),
+  gifEndValue: document.querySelector("#gifEndValue"),
+  gifFpsOptions: document.querySelector("#gifFpsOptions"),
+  gifSizeOptions: document.querySelector("#gifSizeOptions"),
   exportProgress: document.querySelector("#exportProgress"),
   exportProgressLabel: document.querySelector("#exportProgressLabel"),
   exportProgressTime: document.querySelector("#exportProgressTime"),
@@ -71,17 +89,29 @@ const elements = {
   videoResultPreview: document.querySelector("#videoResultPreview"),
   videoResultDetails: document.querySelector("#videoResultDetails"),
   shareVideoButton: document.querySelector("#shareVideoButton"),
-  downloadVideoButton: document.querySelector("#downloadVideoButton")
+  downloadVideoButton: document.querySelector("#downloadVideoButton"),
+  gifResultDialog: document.querySelector("#gifResultDialog"),
+  closeGifResultDialog: document.querySelector("#closeGifResultDialog"),
+  gifResultPreview: document.querySelector("#gifResultPreview"),
+  gifResultDetails: document.querySelector("#gifResultDetails"),
+  shareGifButton: document.querySelector("#shareGifButton"),
+  downloadGifButton: document.querySelector("#downloadGifButton")
 };
 
 const context = elements.canvas.getContext("2d", { alpha: false });
-const mediaInputs = [elements.photoInputEmpty, elements.photoInputAdd, elements.videoInputEmpty];
+const mediaInputs = [elements.photoInputEmpty, elements.photoInputAdd, elements.videoInputEmpty, elements.gifInputEmpty];
 let toastTimer = 0;
 let mediabunnyModulePromise = null;
+let gifencModulePromise = null;
 
 function getMediabunny() {
   mediabunnyModulePromise ||= import("./vendor/mediabunny-1.66.5.mjs");
   return mediabunnyModulePromise;
+}
+
+function getGifenc() {
+  gifencModulePromise ||= import("./vendor/gifenc-1.0.3.mjs");
+  return gifencModulePromise;
 }
 
 function makeId() {
@@ -97,6 +127,7 @@ function setBusy(isBusy, message = "Working…") {
   mediaInputs.forEach((input) => { input.disabled = isBusy; });
   elements.formatOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
+  elements.gifControls.querySelectorAll("button, input").forEach((control) => { control.disabled = isBusy; });
   elements.shadeRange.disabled = isBusy;
   if (isBusy) {
     showToast(message, 10000);
@@ -125,24 +156,30 @@ function selectOption(container, selector, selectedValue, dataName) {
 }
 
 function updateLayout() {
-  state.mode = state.video ? "video" : state.photos.length ? "photo" : null;
+  state.mode = state.video ? state.videoPurpose : state.photos.length ? "photo" : null;
   const hasMedia = state.mode !== null;
   const videoMode = state.mode === "video";
+  const gifMode = state.mode === "gif";
+  const movingMediaMode = videoMode || gifMode;
   elements.emptyState.hidden = hasMedia;
   elements.workspace.hidden = !hasMedia;
-  elements.thumbnails.hidden = videoMode;
-  elements.videoControls.hidden = !videoMode;
+  elements.thumbnails.hidden = movingMediaMode;
+  elements.videoControls.hidden = !movingMediaMode;
   elements.videoHint.hidden = !videoMode;
-  elements.saveCurrentButton.hidden = videoMode;
-  elements.actionStack.classList.toggle("single", videoMode);
-  elements.shareAllLabel.textContent = videoMode
+  elements.gifHint.hidden = !gifMode;
+  elements.gifControls.hidden = !gifMode;
+  elements.saveCurrentButton.hidden = movingMediaMode;
+  elements.actionStack.classList.toggle("single", movingMediaMode);
+  elements.shareAllLabel.textContent = gifMode
+    ? "Create GIF"
+    : videoMode
     ? "Create Vertical Video"
     : state.photos.length === 1
       ? "Share Post"
       : `Share All ${state.photos.length} Posts`;
   elements.saveCurrentLabel.textContent = "Save Current";
   elements.clearButton.textContent = "Start over";
-  if (videoMode) syncVideoControls();
+  if (movingMediaMode) syncVideoControls();
 }
 
 function waitForVideoReady(video, readyState = 1, timeoutMs = 20000) {
@@ -258,7 +295,22 @@ async function addPhotoFiles(fileList) {
   if (failures) showToast(`${failures} photo${failures === 1 ? "" : "s"} couldn’t be opened.`);
 }
 
-async function loadVideoFile(fileList) {
+function syncGifControls() {
+  const duration = state.video?.video?.duration || 1;
+  const start = Math.max(0, Math.min(state.gifStart, Math.max(0, duration - 0.5)));
+  const end = Math.max(start + 0.5, Math.min(state.gifEnd, duration, start + MAX_GIF_SECONDS));
+  state.gifStart = start;
+  state.gifEnd = end;
+  elements.gifStartRange.max = String(Math.max(0, duration - 0.5));
+  elements.gifEndRange.max = String(duration);
+  elements.gifStartRange.value = String(start);
+  elements.gifEndRange.value = String(end);
+  elements.gifStartValue.value = `${start.toFixed(1)}s`;
+  elements.gifEndValue.value = `${end.toFixed(1)}s`;
+  elements.gifDurationLabel.textContent = `${(end - start).toFixed(1)} sec`;
+}
+
+async function loadVideoFile(fileList, purpose = "video") {
   const candidates = Array.from(fileList || []);
   const file = candidates.find(isLikelyVideoFile) || candidates[0];
   if (!file) {
@@ -267,9 +319,17 @@ async function loadVideoFile(fileList) {
   }
   setBusy(true, "Opening video…");
   try {
-    state.video = await decodeVideo(file);
-    state.format = "story";
+    const nextVideo = await decodeVideo(file);
+    cleanupVideo(state.video);
+    state.video = nextVideo;
+    state.videoPurpose = purpose;
+    state.format = purpose === "gif" ? "square" : "story";
     state.backdrop = "fill";
+    if (purpose === "gif") {
+      state.gifStart = 0;
+      state.gifEnd = Math.min(state.video.video.duration, 6, MAX_GIF_SECONDS);
+      syncGifControls();
+    }
     selectOption(elements.formatOptions, ".segment", state.format, "format");
     selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
     elements.shadeControl.hidden = true;
@@ -280,6 +340,7 @@ async function loadVideoFile(fileList) {
     showToast(error?.message || "Couldn’t open this video.", 7000);
   } finally {
     elements.videoInputEmpty.value = "";
+    elements.gifInputEmpty.value = "";
     setBusy(false);
   }
 }
@@ -397,8 +458,8 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
   return targetCanvas;
 }
 
-function renderVideoSample(sample, targetCanvas, settings) {
-  const format = FORMATS[settings.format];
+function renderVideoSample(sample, targetCanvas, settings, outputSize = null) {
+  const format = outputSize || FORMATS[settings.format];
   if (targetCanvas.width !== format.width || targetCanvas.height !== format.height) {
     targetCanvas.width = format.width;
     targetCanvas.height = format.height;
@@ -450,7 +511,7 @@ function renderVideoSample(sample, targetCanvas, settings) {
 }
 
 function currentItem() {
-  return state.mode === "video" ? state.video : state.photos[state.selectedIndex];
+  return state.mode === "video" || state.mode === "gif" ? state.video : state.photos[state.selectedIndex];
 }
 
 function schedulePreview() {
@@ -460,11 +521,12 @@ function schedulePreview() {
     if (!item) return;
     renderItem(item);
     const format = FORMATS[state.format];
-    elements.count.textContent = state.mode === "video"
-      ? `${format.label} VIDEO`
+    elements.count.textContent = state.mode === "video" || state.mode === "gif"
+      ? `${format.label} ${state.mode === "gif" ? "GIF" : "VIDEO"}`
       : `${state.selectedIndex + 1} / ${state.photos.length}`;
-    elements.pixelSize.textContent = `${format.width} × ${format.height}`;
-    if (state.mode === "video") syncVideoControls();
+    const outputSize = state.mode === "gif" ? getGifOutputSize() : format;
+    elements.pixelSize.textContent = `${outputSize.width} × ${outputSize.height}`;
+    if (state.mode === "video" || state.mode === "gif") syncVideoControls();
   });
 }
 
@@ -491,6 +553,7 @@ function startPreviewPlaybackLoop(item) {
   const token = ++state.previewPlaybackToken;
   const paint = () => {
     if (token !== state.previewPlaybackToken || item !== state.video || item.video.paused || item.video.ended || state.busy) return;
+    if (state.mode === "gif" && item.video.currentTime >= state.gifEnd) item.video.currentTime = state.gifStart;
     // requestVideoFrameCallback already runs when a decoded frame is ready.
     // Sending it through schedulePreview() added a second animation-frame wait;
     // on fast videos, the next callback could cancel that pending paint.
@@ -526,7 +589,8 @@ async function toggleVideoPlayback() {
     item.video.pause();
     return;
   }
-  if (item.video.ended) item.video.currentTime = 0;
+  if (state.mode === "gif" && (item.video.currentTime < state.gifStart || item.video.currentTime >= state.gifEnd)) item.video.currentTime = state.gifStart;
+  else if (item.video.ended) item.video.currentTime = 0;
   try {
     if (item.audioGraph) {
       await item.audioGraph.context.resume();
@@ -925,6 +989,116 @@ async function exportVideo() {
   }
 }
 
+function getGifOutputSize() {
+  const format = FORMATS[state.format];
+  const width = state.gifWidth;
+  return { width, height: Math.max(1, Math.round(width * format.height / format.width)) };
+}
+
+async function makeGifOutput(item) {
+  const [{ ALL_FORMATS, BlobSource, Input, VideoSampleSink }, { GIFEncoder, quantize, applyPalette }] = await Promise.all([
+    getMediabunny(),
+    getGifenc()
+  ]);
+  const snapshot = {
+    format: state.format,
+    backdrop: state.backdrop,
+    shade: state.shade,
+    start: state.gifStart,
+    end: state.gifEnd,
+    fps: state.gifFps,
+    size: getGifOutputSize()
+  };
+  const duration = snapshot.end - snapshot.start;
+  const frameCount = Math.max(1, Math.ceil(duration * snapshot.fps));
+  const timestamps = Array.from({ length: frameCount }, (_, index) => snapshot.start + Math.min(duration - 0.001, index / snapshot.fps));
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(item.file) });
+  const track = await input.getPrimaryVideoTrack();
+  if (!track) {
+    input.dispose();
+    throw new Error("This file doesn’t contain a video track.");
+  }
+  const firstTimestamp = await track.getFirstTimestamp();
+  const sink = new VideoSampleSink(track, { hardwareAcceleration: "prefer-hardware" });
+  const gif = GIFEncoder();
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  let index = 0;
+  try {
+    for await (const sample of sink.samplesAtTimestamps(timestamps.map((time) => firstTimestamp + time))) {
+      if (state.cancelExport) throw abortError();
+      if (!sample) throw new Error("A GIF frame couldn’t be decoded.");
+      try {
+        renderVideoSample(sample, canvas, snapshot, snapshot.size);
+        const rgba = ctx.getImageData(0, 0, snapshot.size.width, snapshot.size.height).data;
+        const palette = quantize(rgba, 256, { format: "rgb565" });
+        const indexed = applyPalette(rgba, palette, "rgb565");
+        gif.writeFrame(indexed, snapshot.size.width, snapshot.size.height, {
+          palette,
+          delay: Math.round(1000 / snapshot.fps),
+          repeat: 0
+        });
+      } finally {
+        sample.close();
+      }
+      index += 1;
+      const ratio = index / frameCount;
+      elements.exportProgressBar.value = ratio;
+      elements.exportProgressTime.textContent = `${Math.round(ratio * 100)}%`;
+      elements.exportProgressLabel.textContent = `Encoding GIF · ${index} / ${frameCount} frames`;
+      if (index % 4 === 0) await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  } finally {
+    input.dispose();
+  }
+  gif.finish();
+  const blob = new Blob([gif.bytes()], { type: "image/gif" });
+  const fileName = `framepost-${FORMATS[snapshot.format].label}-animated.gif`;
+  return new File([blob], fileName, { type: "image/gif", lastModified: Date.now() });
+}
+
+function releaseGifResult() {
+  if (state.lastGifUrl) URL.revokeObjectURL(state.lastGifUrl);
+  state.lastGifUrl = "";
+  state.lastGifFile = null;
+  elements.gifResultPreview.removeAttribute("src");
+}
+
+function showGifResult(file) {
+  releaseGifResult();
+  state.lastGifFile = file;
+  state.lastGifUrl = URL.createObjectURL(file);
+  elements.gifResultPreview.src = state.lastGifUrl;
+  const size = getGifOutputSize();
+  elements.gifResultDetails.textContent = `${size.width} × ${size.height} · ${state.gifFps} FPS · ${formatBytes(file.size)}`;
+  elements.gifResultDialog.showModal();
+}
+
+async function exportGif() {
+  if (!state.video || state.busy) return;
+  const duration = state.gifEnd - state.gifStart;
+  if (duration <= 0 || duration > MAX_GIF_SECONDS + 0.01) {
+    showToast("Choose a GIF clip between 0.5 and 8 seconds.", 5000);
+    return;
+  }
+  setBusy(true, "Preparing GIF…");
+  state.cancelExport = false;
+  elements.exportProgress.hidden = false;
+  elements.exportProgressBar.value = 0;
+  elements.exportProgressTime.textContent = "0%";
+  elements.exportProgressLabel.textContent = "Creating GIF…";
+  try {
+    const file = await makeGifOutput(state.video);
+    showGifResult(file);
+  } catch (error) {
+    showToast(error?.name === "AbortError" ? "GIF export canceled." : (error?.message || "Couldn’t create this GIF."), 6000);
+  } finally {
+    elements.exportProgress.hidden = true;
+    state.cancelExport = false;
+    setBusy(false);
+  }
+}
+
 function cleanupVideo(item) {
   if (!item) return;
   item.video.pause();
@@ -941,12 +1115,16 @@ function clearMedia() {
   state.photos.forEach((photo) => URL.revokeObjectURL(photo.url));
   cleanupVideo(state.video);
   releaseVideoResult();
+  releaseGifResult();
   state.photos = [];
   state.video = null;
+  state.videoPurpose = "video";
   state.mode = null;
   state.selectedIndex = 0;
   state.format = "portrait";
   state.backdrop = "blur";
+  state.gifStart = 0;
+  state.gifEnd = 1;
   selectOption(elements.formatOptions, ".segment", state.format, "format");
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
   elements.shadeControl.hidden = false;
@@ -957,7 +1135,8 @@ function clearMedia() {
 
 elements.photoInputEmpty.addEventListener("change", (event) => addPhotoFiles(event.target.files));
 elements.photoInputAdd.addEventListener("change", (event) => addPhotoFiles(event.target.files));
-elements.videoInputEmpty.addEventListener("change", (event) => loadVideoFile(event.target.files));
+elements.videoInputEmpty.addEventListener("change", (event) => loadVideoFile(event.target.files, "video"));
+elements.gifInputEmpty.addEventListener("change", (event) => loadVideoFile(event.target.files, "gif"));
 
 elements.formatOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-format]");
@@ -989,8 +1168,43 @@ elements.videoSeek.addEventListener("input", () => {
   schedulePreview();
 });
 
+elements.gifStartRange.addEventListener("input", () => {
+  if (!state.video || state.busy) return;
+  state.gifStart = Math.min(Number(elements.gifStartRange.value), state.gifEnd - 0.5);
+  if (state.gifEnd - state.gifStart > MAX_GIF_SECONDS) state.gifEnd = state.gifStart + MAX_GIF_SECONDS;
+  syncGifControls();
+  state.video.video.currentTime = state.gifStart;
+  schedulePreview();
+});
+
+elements.gifEndRange.addEventListener("input", () => {
+  if (!state.video || state.busy) return;
+  state.gifEnd = Math.max(Number(elements.gifEndRange.value), state.gifStart + 0.5);
+  state.gifEnd = Math.min(state.gifEnd, state.gifStart + MAX_GIF_SECONDS, state.video.video.duration);
+  syncGifControls();
+  state.video.video.currentTime = Math.max(state.gifStart, state.gifEnd - 0.05);
+  schedulePreview();
+});
+
+elements.gifFpsOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-gif-fps]");
+  if (!button || state.busy) return;
+  state.gifFps = Number(button.dataset.gifFps);
+  selectOption(elements.gifFpsOptions, ".gif-option", String(state.gifFps), "gifFps");
+});
+
+elements.gifSizeOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-gif-width]");
+  if (!button || state.busy) return;
+  state.gifWidth = Number(button.dataset.gifWidth);
+  selectOption(elements.gifSizeOptions, ".gif-option", String(state.gifWidth), "gifWidth");
+  const size = getGifOutputSize();
+  elements.pixelSize.textContent = `${size.width} × ${size.height}`;
+});
+
 elements.shareAllButton.addEventListener("click", () => {
-  if (state.mode === "video") exportVideo();
+  if (state.mode === "gif") exportGif();
+  else if (state.mode === "video") exportVideo();
   else exportAllPhotos();
 });
 elements.saveCurrentButton.addEventListener("click", exportCurrentPhoto);
@@ -1034,6 +1248,27 @@ elements.downloadVideoButton.addEventListener("click", () => {
   showToast("Saved to your Downloads.");
 });
 
+elements.closeGifResultDialog.addEventListener("click", () => elements.gifResultDialog.close());
+elements.gifResultDialog.addEventListener("click", (event) => {
+  if (event.target === elements.gifResultDialog) elements.gifResultDialog.close();
+});
+elements.shareGifButton.addEventListener("click", async () => {
+  if (!state.lastGifFile) return;
+  try {
+    if (!(await shareFiles([state.lastGifFile], "FramePost GIF", "Animated GIF from FramePost"))) {
+      downloadFile(state.lastGifFile);
+      showToast("Saved to your Downloads.");
+    }
+  } catch (error) {
+    if (error?.name !== "AbortError") showToast("Couldn’t open the share sheet.");
+  }
+});
+elements.downloadGifButton.addEventListener("click", () => {
+  if (!state.lastGifFile) return;
+  downloadFile(state.lastGifFile);
+  showToast("Saved to your Downloads.");
+});
+
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   state.deferredInstallPrompt = event;
@@ -1053,6 +1288,7 @@ window.addEventListener("pagehide", () => {
   state.photos.forEach((photo) => URL.revokeObjectURL(photo.url));
   cleanupVideo(state.video);
   releaseVideoResult();
+  releaseGifResult();
 });
 
 if ("serviceWorker" in navigator) {

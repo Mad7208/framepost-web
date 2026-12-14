@@ -1,11 +1,14 @@
-const CACHE_NAME = "framepost-v11";
+const CACHE_NAME = "framepost-v12";
 const APP_SHELL = [
   "./",
-  "./?app=framepost-v11",
+  "./?app=framepost-v12",
   "index.html",
   "styles.css",
   "app.js",
+  "layout-studio.js",
   "vendor/mediabunny-1.66.5.mjs",
+  "vendor/gifenc-1.0.3.mjs",
+  "vendor/omggif-1.0.10.mjs",
   "manifest.webmanifest",
   "icons/icon-192.png",
   "icons/icon-512.png",

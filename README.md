@@ -1,11 +1,15 @@
 # FramePost Web
 
-A mobile-first, installable web app that formats photos and videos for Instagram,
-Reels, and TikTok without cropping the original frame.
+A mobile-first, installable social media studio for formatting photos and video,
+making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 
 ## Features
 
 - Up to 20 photos at once
+- Video-to-GIF maker with an 8-second trimmer, three motion settings, two output sizes, and looping export
+- Mixed-media Layout Studio with Grid, Split, Stack, and Focus templates
+- Layout tiles can combine photos, animated GIFs, and videos on the same canvas
+- Still layouts export as full-resolution JPG; motion layouts export as stable 30 FPS MP4
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
@@ -72,3 +76,9 @@ finishes.
 
 FramePost vendors Mediabunny 1.66.5 under the Mozilla Public License 2.0. Its
 license is included at `vendor/mediabunny-LICENSE.txt`.
+
+FramePost also vendors gifenc 1.0.3 under the MIT License. Its license is
+included at `vendor/gifenc-LICENSE.md`.
+
+FramePost vendors omggif 1.0.10 under the MIT License for animated GIF layout
+support in iPhone Safari. Its license is included at `vendor/omggif-LICENSE.txt`.

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#111017" />
-    <meta name="description" content="Format photos and videos for Instagram, Reels, and TikTok without cropping." />
+    <meta name="description" content="Format photos and videos for social posts, or turn clips into shareable GIFs." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="FramePost" />
@@ -37,7 +37,7 @@
           <div class="hero-copy">
             <p class="eyebrow">FULL FRAME. PERFECT SIZE.</p>
             <h1>Make every photo and clip fit.</h1>
-            <p>Build clean Instagram posts or turn a landscape clip into a portrait-ready TikTok or Reel—without cropping anyone out.</p>
+            <p>Build clean social posts, create portrait-ready video, or turn a favorite clip into a looping GIF—right on your phone.</p>
           </div>
 
           <div class="hero-actions">
@@ -50,6 +50,16 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="m10 9 5 3-5 3Z"></path></svg>
               <span>Choose Video</span>
               <input id="videoInputEmpty" type="file" accept="video/*" />
+            </label>
+            <label class="secondary-button choose-button gif-choose-button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4Z"></path><path d="M8 12h3v3H8a3 3 0 1 1 0-6h3M14 9v6M17 15V9h3"></path></svg>
+              <span>Make a GIF</span>
+              <input id="gifInputEmpty" type="file" accept="video/*" />
+            </label>
+            <label class="secondary-button choose-button layout-choose-button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><rect x="13" y="3" width="8" height="5" rx="2"></rect><rect x="13" y="10" width="8" height="11" rx="2"></rect><rect x="3" y="13" width="8" height="8" rx="2"></rect></svg>
+              <span>Build a Layout</span>
+              <input id="layoutInputEmpty" type="file" accept="image/*,video/*" multiple />
             </label>
           </div>
           <p class="privacy-note"><span class="privacy-dot"></span> Your media never leaves your device</p>
@@ -108,6 +118,41 @@
               <input id="shadeRange" type="range" min="0" max="70" value="36" />
             </div>
 
+            <div class="gif-controls" id="gifControls" hidden>
+              <div class="divider"></div>
+              <div class="section-heading compact">
+                <div>
+                  <span class="section-kicker">GIF CLIP</span>
+                  <h2>Choose the moment</h2>
+                </div>
+                <span class="pixel-size" id="gifDurationLabel">6.0 sec</span>
+              </div>
+              <div class="gif-trim-grid">
+                <label for="gifStartRange"><span>Start</span><output id="gifStartValue">0.0s</output></label>
+                <input id="gifStartRange" type="range" min="0" max="1" step="0.1" value="0" />
+                <label for="gifEndRange"><span>End</span><output id="gifEndValue">1.0s</output></label>
+                <input id="gifEndRange" type="range" min="0.5" max="1" step="0.1" value="1" />
+              </div>
+
+              <div class="gif-settings-grid">
+                <div>
+                  <span class="setting-label">Motion</span>
+                  <div class="segmented gif-option-group" id="gifFpsOptions" role="radiogroup" aria-label="GIF frame rate">
+                    <button class="segment gif-option" type="button" data-gif-fps="8" role="radio" aria-checked="false"><strong>8</strong><span>Small</span></button>
+                    <button class="segment gif-option active" type="button" data-gif-fps="12" role="radio" aria-checked="true"><strong>12</strong><span>Smooth</span></button>
+                    <button class="segment gif-option" type="button" data-gif-fps="18" role="radio" aria-checked="false"><strong>18</strong><span>Fluid</span></button>
+                  </div>
+                </div>
+                <div>
+                  <span class="setting-label">Size</span>
+                  <div class="segmented gif-option-group two" id="gifSizeOptions" role="radiogroup" aria-label="GIF width">
+                    <button class="segment gif-option" type="button" data-gif-width="360" role="radio" aria-checked="false"><strong>360</strong><span>Compact</span></button>
+                    <button class="segment gif-option active" type="button" data-gif-width="480" role="radio" aria-checked="true"><strong>480</strong><span>Large</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
           </div>
 
           <div class="action-stack">
@@ -124,6 +169,11 @@
           <div class="video-hint" id="videoHint" hidden>
             <strong>Matches the source frame rate</strong>
             <span>FramePost preserves every source frame and its timing instead of recording in real time. A 60 FPS clip stays 60 FPS; a 30 FPS clip stays 30 FPS.</span>
+          </div>
+
+          <div class="video-hint gif-hint" id="gifHint" hidden>
+            <strong>Loops automatically</strong>
+            <span>GIFs have no audio. Choose up to 8 seconds; shorter clips and lower settings create smaller files.</span>
           </div>
 
           <div class="export-progress" id="exportProgress" hidden role="status" aria-live="polite">
@@ -145,6 +195,7 @@
     </div>
 
     <input id="photoInputAdd" type="file" accept="image/*" multiple hidden />
+    <input id="layoutInputAdd" type="file" accept="image/*,video/*" multiple hidden />
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -182,6 +233,112 @@
       </div>
     </dialog>
 
+    <dialog id="gifResultDialog" class="result-dialog">
+      <div class="dialog-content">
+        <button class="dialog-close" id="closeGifResultDialog" type="button" aria-label="Close">×</button>
+        <span class="success-mark gif-success-mark" aria-hidden="true">GIF</span>
+        <h2>Your GIF is ready</h2>
+        <p id="gifResultDetails">480 × 480 · 12 FPS</p>
+        <img id="gifResultPreview" class="gif-result-preview" alt="Animated GIF preview" />
+        <div class="result-actions">
+          <button class="primary-button" id="shareGifButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
+            <span>Share GIF</span>
+          </button>
+          <button class="secondary-button" id="downloadGifButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13"></path><path d="m7 11 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+            <span>Download</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="layoutDialog" class="layout-dialog">
+      <div class="layout-dialog-shell">
+        <header class="layout-dialog-header">
+          <div>
+            <span class="section-kicker">MIXED MEDIA</span>
+            <h2>Layout Studio</h2>
+          </div>
+          <button class="dialog-close layout-close" id="closeLayoutDialog" type="button" aria-label="Close">×</button>
+        </header>
+
+        <div class="layout-preview-wrap">
+          <div class="layout-preview template-grid" id="layoutPreview" aria-label="Mixed media layout preview"></div>
+          <span class="layout-preview-badge" id="layoutPreviewBadge">4:5 · STILL</span>
+        </div>
+
+        <section class="layout-panel">
+          <div class="section-heading compact">
+            <div><span class="section-kicker">TEMPLATE</span><h3>Choose a layout</h3></div>
+          </div>
+          <div class="layout-template-options" id="layoutTemplateOptions" role="radiogroup" aria-label="Layout template">
+            <button class="layout-template active" type="button" data-layout-template="grid" role="radio" aria-checked="true"><span class="mini-layout mini-grid"><i></i><i></i><i></i><i></i></span><strong>Grid</strong></button>
+            <button class="layout-template" type="button" data-layout-template="split" role="radio" aria-checked="false"><span class="mini-layout mini-split"><i></i><i></i></span><strong>Split</strong></button>
+            <button class="layout-template" type="button" data-layout-template="stack" role="radio" aria-checked="false"><span class="mini-layout mini-stack"><i></i><i></i></span><strong>Stack</strong></button>
+            <button class="layout-template" type="button" data-layout-template="focus" role="radio" aria-checked="false"><span class="mini-layout mini-focus"><i></i><i></i><i></i></span><strong>Focus</strong></button>
+          </div>
+
+          <div class="layout-settings-row">
+            <div>
+              <span class="setting-label">Format</span>
+              <div class="layout-chip-group" id="layoutFormatOptions">
+                <button class="layout-chip active" type="button" data-layout-format="portrait">4:5</button>
+                <button class="layout-chip" type="button" data-layout-format="square">1:1</button>
+                <button class="layout-chip" type="button" data-layout-format="story">9:16</button>
+              </div>
+            </div>
+            <div>
+              <span class="setting-label">Canvas</span>
+              <div class="layout-color-group" id="layoutColorOptions" role="radiogroup" aria-label="Layout background">
+                <button class="layout-color active" type="button" data-layout-color="#17141b" style="--color:#17141b" aria-label="Charcoal" aria-checked="true"></button>
+                <button class="layout-color" type="button" data-layout-color="#f1e9dc" style="--color:#f1e9dc" aria-label="Cream" aria-checked="false"></button>
+                <button class="layout-color" type="button" data-layout-color="#ffffff" style="--color:#ffffff" aria-label="White" aria-checked="false"></button>
+                <button class="layout-color" type="button" data-layout-color="#000000" style="--color:#000000" aria-label="Black" aria-checked="false"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="layout-media-section">
+          <div class="section-heading compact">
+            <div><span class="section-kicker">MEDIA</span><h3>Tap a tile to move it</h3></div>
+            <span class="pixel-size" id="layoutMediaCount">0 / 4</span>
+          </div>
+          <div class="layout-media-tray" id="layoutMediaTray"></div>
+          <button class="secondary-button" id="addLayoutMediaButton" type="button">+ Add photos, GIFs or video</button>
+        </section>
+
+        <div class="layout-export-progress" id="layoutExportProgress" hidden role="status" aria-live="polite">
+          <div><strong id="layoutExportLabel">Rendering layout…</strong><span id="layoutExportPercent">0%</span></div>
+          <progress id="layoutExportBar" max="1" value="0"></progress>
+          <button class="text-button" id="cancelLayoutExport" type="button">Cancel export</button>
+        </div>
+
+        <button class="primary-button layout-export-button" id="exportLayoutButton" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
+          <span>Export Layout</span>
+        </button>
+        <p class="layout-note">Photos export as a full-resolution JPG. Layouts with GIFs or video export as a smooth 6-second MP4 without audio.</p>
+      </div>
+    </dialog>
+
+    <dialog id="layoutResultDialog" class="result-dialog">
+      <div class="dialog-content">
+        <button class="dialog-close" id="closeLayoutResultDialog" type="button" aria-label="Close">×</button>
+        <span class="success-mark layout-success-mark" aria-hidden="true">✓</span>
+        <h2>Your layout is ready</h2>
+        <p id="layoutResultDetails">1080 × 1350 JPG</p>
+        <img id="layoutResultImage" class="layout-result-media" alt="Exported layout preview" hidden />
+        <video id="layoutResultVideo" class="layout-result-media" controls playsinline preload="metadata" hidden></video>
+        <div class="result-actions">
+          <button class="primary-button" id="shareLayoutButton" type="button"><span>Share Layout</span></button>
+          <button class="secondary-button" id="downloadLayoutButton" type="button"><span>Download</span></button>
+        </div>
+      </div>
+    </dialog>
+
     <script src="app.js" defer></script>
+    <script src="layout-studio.js" type="module"></script>
   </body>
 </html>
