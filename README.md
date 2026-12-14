@@ -7,9 +7,10 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 
 - Up to 20 photos at once
 - Video-to-GIF maker with an 8-second trimmer, three motion settings, two output sizes, and looping export
-- Mixed-media Layout Studio with 28 templates across Clean, Editorial, Collage, and Torn/Texture styles
+- Mixed-media Layout Studio with 36 templates across Clean, Editorial, Collage, and Torn/Texture styles
 - Layout tiles can combine photos, animated GIFs, and videos on the same canvas
-- Per-tile framing controls for size, horizontal position, vertical position, reset, and layer order
+- Direct touch framing: drag a tile to reposition its media and pinch with two fingers to resize it
+- Per-tile sliders remain available for precise size, horizontal position, vertical position, reset, and layer order
 - Still layouts export as full-resolution JPG; motion layouts export as stable 30 FPS MP4
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output

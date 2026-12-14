@@ -36,6 +36,14 @@ const LAYOUT_TEMPLATES = [
   { id: "torn-paper", name: "Torn Paper", category: "torn" },
   { id: "torn-duo", name: "Torn Duo", category: "torn" },
   { id: "torn-stack", name: "Torn Stack", category: "torn" },
+  { id: "ripped-split", name: "Ripped Split", category: "torn" },
+  { id: "ripped-trio", name: "Ripped Trio", category: "torn" },
+  { id: "paper-rip", name: "Paper Rip", category: "torn" },
+  { id: "raw-overlap", name: "Raw Overlap", category: "torn" },
+  { id: "zine-layers", name: "Zine Layers", category: "torn" },
+  { id: "torn-window", name: "Torn Window", category: "torn" },
+  { id: "rough-triptych", name: "Rough Triptych", category: "torn" },
+  { id: "edge-strip", name: "Edge Strip", category: "torn" },
   { id: "filmstrip", name: "Filmstrip", category: "torn" }
 ];
 
@@ -60,7 +68,9 @@ const layoutElements = {
   close: document.querySelector("#closeLayoutDialog"),
   preview: document.querySelector("#layoutPreview"),
   previewBadge: document.querySelector("#layoutPreviewBadge"),
+  gestureHint: document.querySelector("#layoutGestureHint"),
   templateOptions: document.querySelector("#layoutTemplateOptions"),
+  templateCount: document.querySelector("#layoutTemplateCount"),
   categoryOptions: document.querySelector("#layoutCategoryOptions"),
   formatOptions: document.querySelector("#layoutFormatOptions"),
   colorOptions: document.querySelector("#layoutColorOptions"),
@@ -323,6 +333,69 @@ function getLayoutPlan(template, count) {
       break;
     case "torn-duo": slots = equalColumns(safeCount, 0.035, -0.018).map((entry, index) => ({ ...entry, shape: "torn", rotation: index % 2 ? 1.2 : -1.2 })); break;
     case "torn-stack": slots = equalRows(safeCount, 0.035, -0.012).map((entry, index) => ({ ...entry, shape: "torn", rotation: index % 2 ? -1 : 1 })); break;
+    case "ripped-split":
+      slots = equalRows(safeCount, 0.015, -0.022).map((entry, index) => ({ ...entry, shape: "torn", rotation: index % 2 ? 0.5 : -0.4, z: 2 + index }));
+      break;
+    case "ripped-trio":
+      slots = [
+        slot(0.02, 0.02, 0.96, 0.5, { shape: "torn", rotation: -0.6 }),
+        slot(0.01, 0.49, 0.55, 0.49, { shape: "torn", rotation: 0.7, z: 3 }),
+        slot(0.53, 0.48, 0.47, 0.5, { shape: "torn", rotation: -0.8, z: 4 }),
+        slot(0.35, 0.35, 0.34, 0.3, { shape: "torn", rotation: 4, z: 5 })
+      ];
+      break;
+    case "paper-rip":
+      canvasColor = "#c7b8b5";
+      slots = [
+        slot(0.075, 0.07, 0.85, 0.43, { shape: "torn", frame: "paper", rotation: -1.2, z: 3 }),
+        slot(0.055, 0.48, 0.89, 0.45, { shape: "torn", frame: "paper", rotation: 0.7, z: 4 }),
+        slot(0.61, 0.07, 0.31, 0.27, { shape: "torn", frame: "paper", rotation: 4, z: 5 }),
+        slot(0.08, 0.7, 0.32, 0.23, { shape: "torn", frame: "paper", rotation: -4, z: 6 })
+      ];
+      decor = [{ type: "paper", x: 0.025, y: 0.025, width: 0.95, height: 0.95, rotation: -0.5, z: 1 }];
+      break;
+    case "raw-overlap":
+      slots = [
+        slot(0.055, 0.07, 0.76, 0.48, { shape: "torn", frame: "paper", rotation: -5, z: 2 }),
+        slot(0.16, 0.42, 0.79, 0.5, { shape: "torn", frame: "paper", rotation: 4, z: 3 }),
+        slot(0.58, 0.08, 0.35, 0.29, { shape: "torn", frame: "paper", rotation: 7, z: 4 }),
+        slot(0.04, 0.67, 0.38, 0.27, { shape: "torn", frame: "paper", rotation: -7, z: 5 })
+      ];
+      decor = [{ type: "paper", x: 0.01, y: 0.03, width: 0.98, height: 0.94, rotation: 1, z: 1 }];
+      break;
+    case "zine-layers":
+      slots = [
+        slot(0.02, 0.02, 0.96, 0.96, { shape: "torn", z: 2 }),
+        slot(0.055, 0.055, 0.39, 0.29, { frame: "paper", rotation: -2, z: 4 }),
+        slot(0.48, 0.07, 0.47, 0.27, { frame: "paper", rotation: 1.5, z: 4 }),
+        slot(0.07, 0.72, 0.86, 0.23, { shape: "torn", frame: "paper", rotation: -1, z: 5 })
+      ];
+      decor = [{ type: "paper", x: -0.02, y: 0.44, width: 1.04, height: 0.18, rotation: 1.5, z: 3 }];
+      break;
+    case "torn-window":
+      slots = [
+        slot(0.02, 0.02, 0.96, 0.96, { shape: "torn", z: 2 }),
+        slot(0.075, 0.075, 0.85, 0.29, { shape: "torn", frame: "paper", rotation: -1, z: 4 }),
+        slot(0.075, 0.68, 0.85, 0.25, { shape: "torn", frame: "paper", rotation: 1.2, z: 4 }),
+        slot(0.61, 0.38, 0.31, 0.25, { shape: "torn", frame: "paper", rotation: 4, z: 5 })
+      ];
+      break;
+    case "rough-triptych":
+      slots = [
+        slot(0.035, 0.035, 0.4, 0.42, { shape: "torn", rotation: -1, z: 2 }),
+        slot(0.43, 0.03, 0.535, 0.43, { shape: "torn", rotation: 0.8, z: 3 }),
+        slot(0.025, 0.44, 0.95, 0.53, { shape: "torn", rotation: -0.5, z: 4 }),
+        slot(0.64, 0.67, 0.31, 0.27, { shape: "torn", frame: "paper", rotation: 5, z: 5 })
+      ];
+      break;
+    case "edge-strip":
+      slots = [
+        slot(0.02, 0.02, 0.96, 0.96, { shape: "torn", z: 2 }),
+        slot(0.03, 0.59, 0.94, 0.26, { shape: "torn", frame: "paper", rotation: -1.5, z: 4 }),
+        slot(0.05, 0.08, 0.42, 0.25, { shape: "torn", frame: "paper", rotation: 3, z: 5 }),
+        slot(0.58, 0.1, 0.36, 0.22, { shape: "torn", frame: "paper", rotation: -4, z: 5 })
+      ];
+      break;
     case "filmstrip":
       canvasColor = "#080808";
       slots = equalRows(safeCount, 0.095, 0.04).map((entry) => ({ ...entry, x: 0.12, width: 0.76, shape: "rounded" }));
@@ -348,6 +421,103 @@ function mediaTransformStyle(item) {
     objectPosition: `${50 + x / 2}% ${50 + y / 2}%`,
     transform: `translate(${translateX}%, ${translateY}%) scale(${zoom})`
   };
+}
+
+function clampLayoutValue(value, minimum, maximum) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function setLayoutSelection(index) {
+  layoutState.selectedIndex = index;
+  layoutElements.preview.querySelectorAll(".layout-slot").forEach((slotElement, slotIndex) => slotElement.classList.toggle("selected", slotIndex === index));
+  layoutElements.mediaTray.querySelectorAll(".layout-media-thumb").forEach((thumb, thumbIndex) => thumb.classList.toggle("selected", thumbIndex === index));
+  renderCropEditor();
+}
+
+function applyLayoutGesturePreview(slotElement, item) {
+  const media = Array.from(slotElement.children).find((child) => child.matches("img,video"));
+  if (!media) return;
+  const mediaStyle = mediaTransformStyle(item);
+  media.style.objectPosition = mediaStyle.objectPosition;
+  media.style.transform = mediaStyle.transform;
+}
+
+function attachLayoutGestures(slotElement, index) {
+  const pointers = new Map();
+  let gestureStart = null;
+  let gestureMoved = false;
+  let suppressClickUntil = 0;
+
+  const pointDistance = (first, second) => Math.hypot(second.x - first.x, second.y - first.y);
+  const pointCenter = (first, second = first) => ({ x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 });
+  const beginGesture = () => {
+    const item = layoutState.items[index];
+    const points = Array.from(pointers.values());
+    if (!item || !points.length) return;
+    const center = pointCenter(points[0], points[1]);
+    gestureStart = {
+      mode: points.length > 1 ? "pinch" : "pan",
+      center,
+      distance: points.length > 1 ? Math.max(1, pointDistance(points[0], points[1])) : 1,
+      zoom: item.zoom || 1,
+      positionX: item.positionX || 0,
+      positionY: item.positionY || 0
+    };
+  };
+
+  const updateGesture = (event) => {
+    if (!pointers.has(event.pointerId) || layoutState.busy) return;
+    event.preventDefault();
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const item = layoutState.items[index];
+    const points = Array.from(pointers.values());
+    if (!item || !points.length) return;
+    const nextMode = points.length > 1 ? "pinch" : "pan";
+    if (!gestureStart || gestureStart.mode !== nextMode) beginGesture();
+    if (!gestureStart) return;
+    const rect = slotElement.getBoundingClientRect();
+    const center = pointCenter(points[0], points[1]);
+    const movementScale = 125;
+    item.positionX = clampLayoutValue(gestureStart.positionX - ((center.x - gestureStart.center.x) / Math.max(1, rect.width)) * movementScale, -100, 100);
+    item.positionY = clampLayoutValue(gestureStart.positionY - ((center.y - gestureStart.center.y) / Math.max(1, rect.height)) * movementScale, -100, 100);
+    if (nextMode === "pinch") {
+      item.zoom = clampLayoutValue(gestureStart.zoom * (pointDistance(points[0], points[1]) / gestureStart.distance), 1, 3);
+    }
+    gestureMoved = true;
+    applyLayoutGesturePreview(slotElement, item);
+    renderCropEditor();
+  };
+
+  const finishGesture = (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
+    try {
+      if (slotElement.hasPointerCapture?.(event.pointerId)) slotElement.releasePointerCapture(event.pointerId);
+    } catch {}
+    if (pointers.size) beginGesture();
+    else {
+      gestureStart = null;
+      if (gestureMoved) suppressClickUntil = performance.now() + 400;
+      gestureMoved = false;
+    }
+  };
+
+  slotElement.addEventListener("pointerdown", (event) => {
+    if (layoutState.busy || !layoutState.items[index]) return;
+    event.preventDefault();
+    setLayoutSelection(index);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try { slotElement.setPointerCapture?.(event.pointerId); } catch {}
+    beginGesture();
+  });
+  slotElement.addEventListener("pointermove", updateGesture);
+  slotElement.addEventListener("pointerup", finishGesture);
+  slotElement.addEventListener("pointercancel", finishGesture);
+  slotElement.addEventListener("click", () => {
+    if (layoutState.busy || performance.now() < suppressClickUntil) return;
+    layoutState.selectedIndex = index;
+    renderLayoutStudio();
+  });
 }
 
 function appendPreviewDecor(preview, decor, canvasColor) {
@@ -406,8 +576,8 @@ function renderLayoutPreview() {
       slotElement.append(number, kind);
       slotElement.tabIndex = 0;
       slotElement.setAttribute("role", "button");
-      slotElement.setAttribute("aria-label", `Edit tile ${index + 1}`);
-      slotElement.addEventListener("click", () => { if (!layoutState.busy) { layoutState.selectedIndex = index; renderLayoutStudio(); } });
+      slotElement.setAttribute("aria-label", `Edit tile ${index + 1}. Drag to move; pinch to resize.`);
+      attachLayoutGestures(slotElement, index);
       slotElement.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); slotElement.click(); } });
     } else {
       const empty = document.createElement("span");
@@ -424,6 +594,7 @@ function renderLayoutPreview() {
 
 function renderTemplateOptions() {
   layoutElements.templateOptions.replaceChildren();
+  layoutElements.templateCount.textContent = `${LAYOUT_TEMPLATES.length} styles`;
   const templates = LAYOUT_TEMPLATES.filter((template) => layoutState.category === "all" || template.category === layoutState.category);
   templates.forEach((template) => {
     const button = document.createElement("button");
@@ -490,7 +661,7 @@ function renderLayoutTray() {
 
 function positionLabel(value, negative, positive) {
   if (Math.abs(value) < 2) return "Center";
-  return `${value < 0 ? negative : positive} ${Math.abs(value)}%`;
+  return `${value < 0 ? negative : positive} ${Math.round(Math.abs(value))}%`;
 }
 
 function renderCropEditor() {
@@ -514,6 +685,7 @@ function renderLayoutStudio() {
   renderTemplateOptions();
   renderLayoutTray();
   renderCropEditor();
+  layoutElements.gestureHint.hidden = !layoutState.items.length;
   layoutElements.exportButton.disabled = layoutState.busy || !layoutState.items.length;
   layoutElements.addMedia.disabled = layoutState.busy || layoutState.items.length >= MAX_LAYOUT_ITEMS;
 }
@@ -614,13 +786,14 @@ function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate((entry.rotation || 0) * Math.PI / 180);
-  if (entry.frame === "polaroid") {
+  if (entry.frame === "polaroid" || entry.frame === "paper") {
     const border = Math.max(5, width * 0.028);
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = entry.frame === "paper" ? "#f5f0e8" : "#ffffff";
     ctx.shadowColor = "rgba(0,0,0,.34)";
     ctx.shadowBlur = Math.max(12, width * 0.06);
     ctx.shadowOffsetY = Math.max(5, height * 0.025);
-    ctx.fillRect(rect.x - border, rect.y - border, rect.width + border * 2, rect.height + border * 4.2);
+    const bottomBorder = entry.frame === "polaroid" ? border * 3.2 : border;
+    ctx.fillRect(rect.x - border, rect.y - border, rect.width + border * 2, rect.height + border + bottomBorder);
   }
   addSlotPath(ctx, rect, entry.shape);
   ctx.fillStyle = "#111111";
@@ -661,6 +834,7 @@ function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
       ctx.fillStyle = "#f4efe6";
       ctx.shadowColor = "rgba(0,0,0,.22)";
       ctx.shadowBlur = canvasWidth * 0.025;
+      ctx.beginPath();
       addTornPath(ctx, { x: -width / 2, y: -height / 2, width, height });
       ctx.fill();
     } else if (entry.type === "tape") {
