@@ -271,13 +271,16 @@
         <section class="layout-panel">
           <div class="section-heading compact">
             <div><span class="section-kicker">TEMPLATE</span><h3>Choose a layout</h3></div>
+            <span class="pixel-size" id="layoutTemplateCount">28 styles</span>
           </div>
-          <div class="layout-template-options" id="layoutTemplateOptions" role="radiogroup" aria-label="Layout template">
-            <button class="layout-template active" type="button" data-layout-template="grid" role="radio" aria-checked="true"><span class="mini-layout mini-grid"><i></i><i></i><i></i><i></i></span><strong>Grid</strong></button>
-            <button class="layout-template" type="button" data-layout-template="split" role="radio" aria-checked="false"><span class="mini-layout mini-split"><i></i><i></i></span><strong>Split</strong></button>
-            <button class="layout-template" type="button" data-layout-template="stack" role="radio" aria-checked="false"><span class="mini-layout mini-stack"><i></i><i></i></span><strong>Stack</strong></button>
-            <button class="layout-template" type="button" data-layout-template="focus" role="radio" aria-checked="false"><span class="mini-layout mini-focus"><i></i><i></i><i></i></span><strong>Focus</strong></button>
+          <div class="layout-category-options" id="layoutCategoryOptions" aria-label="Template categories">
+            <button class="layout-category active" type="button" data-layout-category="all">All</button>
+            <button class="layout-category" type="button" data-layout-category="clean">Clean</button>
+            <button class="layout-category" type="button" data-layout-category="editorial">Editorial</button>
+            <button class="layout-category" type="button" data-layout-category="collage">Collage</button>
+            <button class="layout-category" type="button" data-layout-category="torn">Torn</button>
           </div>
+          <div class="layout-template-options" id="layoutTemplateOptions" role="radiogroup" aria-label="Layout template"></div>
 
           <div class="layout-settings-row">
             <div>
@@ -302,11 +305,28 @@
 
         <section class="layout-media-section">
           <div class="section-heading compact">
-            <div><span class="section-kicker">MEDIA</span><h3>Tap a tile to move it</h3></div>
+            <div><span class="section-kicker">MEDIA</span><h3>Tap a tile to edit it</h3></div>
             <span class="pixel-size" id="layoutMediaCount">0 / 4</span>
           </div>
           <div class="layout-media-tray" id="layoutMediaTray"></div>
           <button class="secondary-button" id="addLayoutMediaButton" type="button">+ Add photos, GIFs or video</button>
+
+          <div class="layout-crop-editor" id="layoutCropEditor" hidden>
+            <div class="layout-crop-heading">
+              <div><span class="section-kicker">FRAME</span><strong id="layoutSelectedLabel">Tile 1</strong></div>
+              <button class="layout-reset-button" id="resetLayoutCrop" type="button">Reset</button>
+            </div>
+            <label class="layout-slider" for="layoutZoomRange"><span>Size</span><output id="layoutZoomValue">100%</output></label>
+            <input id="layoutZoomRange" type="range" min="100" max="300" step="1" value="100" />
+            <label class="layout-slider" for="layoutXRange"><span>Horizontal position</span><output id="layoutXValue">Center</output></label>
+            <input id="layoutXRange" type="range" min="-100" max="100" step="1" value="0" />
+            <label class="layout-slider" for="layoutYRange"><span>Vertical position</span><output id="layoutYValue">Center</output></label>
+            <input id="layoutYRange" type="range" min="-100" max="100" step="1" value="0" />
+            <div class="layout-order-actions">
+              <button class="layout-chip" id="moveLayoutLeft" type="button">Move earlier</button>
+              <button class="layout-chip" id="moveLayoutRight" type="button">Move later</button>
+            </div>
+          </div>
         </section>
 
         <div class="layout-export-progress" id="layoutExportProgress" hidden role="status" aria-live="polite">

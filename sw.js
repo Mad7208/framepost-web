@@ -1,7 +1,7 @@
-const CACHE_NAME = "framepost-v12";
+const CACHE_NAME = "framepost-v13";
 const APP_SHELL = [
   "./",
-  "./?app=framepost-v12",
+  "./?app=framepost-v13",
   "index.html",
   "styles.css",
   "app.js",

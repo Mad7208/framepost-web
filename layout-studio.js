@@ -8,10 +8,41 @@ const LAYOUT_FORMATS = {
 const LAYOUT_DURATION = 6;
 const LAYOUT_FRAME_RATE = 30;
 const MAX_LAYOUT_ITEMS = 4;
+const LAYOUT_TEMPLATES = [
+  { id: "grid", name: "Grid", category: "clean" },
+  { id: "split", name: "Split", category: "clean" },
+  { id: "stack", name: "Stack", category: "clean" },
+  { id: "focus", name: "Focus", category: "clean" },
+  { id: "triptych", name: "Triptych", category: "clean" },
+  { id: "bands", name: "Bands", category: "clean" },
+  { id: "hero-top", name: "Hero Top", category: "clean" },
+  { id: "hero-bottom", name: "Hero Bottom", category: "clean" },
+  { id: "sidebar-left", name: "Left Rail", category: "clean" },
+  { id: "sidebar-right", name: "Right Rail", category: "clean" },
+  { id: "magazine", name: "Magazine", category: "editorial" },
+  { id: "editorial", name: "The Edit", category: "editorial" },
+  { id: "poster", name: "Poster", category: "editorial" },
+  { id: "cover-story", name: "Cover Story", category: "editorial" },
+  { id: "minimal-caption", name: "Caption", category: "editorial" },
+  { id: "panorama", name: "Panorama", category: "editorial" },
+  { id: "contact-sheet", name: "Contact Sheet", category: "editorial" },
+  { id: "mosaic-a", name: "Mosaic A", category: "collage" },
+  { id: "mosaic-b", name: "Mosaic B", category: "collage" },
+  { id: "staggered", name: "Staggered", category: "collage" },
+  { id: "overlap", name: "Overlap", category: "collage" },
+  { id: "polaroid", name: "Polaroids", category: "collage" },
+  { id: "scrapbook", name: "Scrapbook", category: "collage" },
+  { id: "diagonal", name: "Diagonal", category: "collage" },
+  { id: "torn-paper", name: "Torn Paper", category: "torn" },
+  { id: "torn-duo", name: "Torn Duo", category: "torn" },
+  { id: "torn-stack", name: "Torn Stack", category: "torn" },
+  { id: "filmstrip", name: "Filmstrip", category: "torn" }
+];
 
 const layoutState = {
   items: [],
   template: "grid",
+  category: "all",
   format: "portrait",
   color: "#17141b",
   selectedIndex: -1,
@@ -30,11 +61,23 @@ const layoutElements = {
   preview: document.querySelector("#layoutPreview"),
   previewBadge: document.querySelector("#layoutPreviewBadge"),
   templateOptions: document.querySelector("#layoutTemplateOptions"),
+  categoryOptions: document.querySelector("#layoutCategoryOptions"),
   formatOptions: document.querySelector("#layoutFormatOptions"),
   colorOptions: document.querySelector("#layoutColorOptions"),
   mediaTray: document.querySelector("#layoutMediaTray"),
   mediaCount: document.querySelector("#layoutMediaCount"),
   addMedia: document.querySelector("#addLayoutMediaButton"),
+  cropEditor: document.querySelector("#layoutCropEditor"),
+  selectedLabel: document.querySelector("#layoutSelectedLabel"),
+  zoomRange: document.querySelector("#layoutZoomRange"),
+  zoomValue: document.querySelector("#layoutZoomValue"),
+  xRange: document.querySelector("#layoutXRange"),
+  xValue: document.querySelector("#layoutXValue"),
+  yRange: document.querySelector("#layoutYRange"),
+  yValue: document.querySelector("#layoutYValue"),
+  resetCrop: document.querySelector("#resetLayoutCrop"),
+  moveLeft: document.querySelector("#moveLayoutLeft"),
+  moveRight: document.querySelector("#moveLayoutRight"),
   exportButton: document.querySelector("#exportLayoutButton"),
   exportProgress: document.querySelector("#layoutExportProgress"),
   exportLabel: document.querySelector("#layoutExportLabel"),
@@ -108,7 +151,7 @@ async function decodeLayoutFile(file) {
       probe.load();
       await waitForMedia(probe, "loadedmetadata");
       if (!Number.isFinite(probe.duration) || probe.duration <= 0) throw new Error("This video has an unreadable duration.");
-      return { kind: "video", file, url, duration: probe.duration };
+      return { kind: "video", file, url, duration: probe.duration, zoom: 1, positionX: 0, positionY: 0 };
     }
     if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "")) {
       throw new Error("Choose a photo, GIF or video.");
@@ -117,7 +160,7 @@ async function decodeLayoutFile(file) {
     image.decoding = "async";
     image.src = url;
     await image.decode();
-    return { kind: isGifFile(file) ? "gif" : "image", file, url, image };
+    return { kind: isGifFile(file) ? "gif" : "image", file, url, image, zoom: 1, positionX: 0, positionY: 0 };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
@@ -154,62 +197,260 @@ function layoutKindLabel(item) {
   return "PHOTO";
 }
 
-function applyPreviewGrid() {
-  const count = Math.max(1, layoutState.items.length);
-  const preview = layoutElements.preview;
-  preview.style.gridTemplate = "";
-  preview.querySelectorAll(".layout-slot").forEach((slot) => { slot.style.gridArea = ""; });
-  if (layoutState.template === "split") {
-    preview.style.gridTemplateColumns = `repeat(${count}, minmax(0, 1fr))`;
-    preview.style.gridTemplateRows = "1fr";
-  } else if (layoutState.template === "stack") {
-    preview.style.gridTemplateColumns = "1fr";
-    preview.style.gridTemplateRows = `repeat(${count}, minmax(0, 1fr))`;
-  } else if (layoutState.template === "focus") {
-    const rows = Math.max(1, count - 1);
-    preview.style.gridTemplateColumns = count === 1 ? "1fr" : "1.65fr 1fr";
-    preview.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
-    const slots = preview.querySelectorAll(".layout-slot");
-    if (slots[0] && count > 1) slots[0].style.gridArea = `1 / 1 / ${rows + 1} / 2`;
-    for (let index = 1; index < slots.length; index += 1) {
-      slots[index].style.gridArea = `${index} / 2 / ${index + 1} / 3`;
+function slot(x, y, width, height, extras = {}) {
+  return { x, y, width, height, rotation: 0, shape: "rounded", z: 2, ...extras };
+}
+
+function equalColumns(count, outer = 0.04, gap = 0.018) {
+  const width = (1 - outer * 2 - gap * (count - 1)) / count;
+  return Array.from({ length: count }, (_, index) => slot(outer + index * (width + gap), outer, width, 1 - outer * 2));
+}
+
+function equalRows(count, outer = 0.04, gap = 0.018) {
+  const height = (1 - outer * 2 - gap * (count - 1)) / count;
+  return Array.from({ length: count }, (_, index) => slot(outer, outer + index * (height + gap), 1 - outer * 2, height));
+}
+
+function gridSlots(count, outer = 0.04, gap = 0.018) {
+  if (count === 1) return [slot(outer, outer, 1 - outer * 2, 1 - outer * 2)];
+  if (count === 2) return equalColumns(2, outer, gap);
+  const width = (1 - outer * 2 - gap) / 2;
+  const height = (1 - outer * 2 - gap) / 2;
+  return Array.from({ length: count }, (_, index) => slot(outer + (index % 2) * (width + gap), outer + Math.floor(index / 2) * (height + gap), width, height));
+}
+
+function getLayoutPlan(template, count) {
+  const safeCount = Math.max(1, Math.min(MAX_LAYOUT_ITEMS, count));
+  let slots = [];
+  let decor = [];
+  let canvasColor = null;
+  const sideStack = (side) => {
+    if (safeCount === 1) return [slot(0.04, 0.04, 0.92, 0.92)];
+    const rows = safeCount - 1;
+    const gap = 0.02;
+    const rowHeight = (0.9 - gap * (rows - 1)) / rows;
+    const mainX = side === "left" ? 0.05 : 0.47;
+    const railX = side === "left" ? 0.45 : 0.05;
+    return [
+      slot(mainX, 0.05, 0.5, 0.9),
+      ...Array.from({ length: rows }, (_, index) => slot(railX, 0.05 + index * (rowHeight + gap), 0.38, rowHeight))
+    ];
+  };
+
+  switch (template) {
+    case "split": slots = equalColumns(safeCount); break;
+    case "stack": slots = equalRows(safeCount); break;
+    case "focus": slots = sideStack("left"); break;
+    case "sidebar-left": slots = sideStack("right"); break;
+    case "sidebar-right": slots = sideStack("left"); break;
+    case "triptych": slots = equalColumns(safeCount, 0.055, 0.026); break;
+    case "bands": slots = equalRows(safeCount, 0.055, 0.026); break;
+    case "hero-top": {
+      if (safeCount === 1) slots = gridSlots(1);
+      else {
+        const bottom = equalColumns(safeCount - 1, 0.05, 0.02).map((entry) => ({ ...entry, y: 0.69, height: 0.26 }));
+        slots = [slot(0.05, 0.05, 0.9, 0.61), ...bottom];
+      }
+      break;
     }
-  } else {
-    preview.style.gridTemplateColumns = count === 1 ? "1fr" : "repeat(2, minmax(0, 1fr))";
-    preview.style.gridTemplateRows = count <= 2 ? "1fr" : "repeat(2, minmax(0, 1fr))";
+    case "hero-bottom": {
+      if (safeCount === 1) slots = gridSlots(1);
+      else {
+        const top = equalColumns(safeCount - 1, 0.05, 0.02).map((entry) => ({ ...entry, y: 0.05, height: 0.26 }));
+        slots = [...top, slot(0.05, 0.34, 0.9, 0.61)];
+      }
+      break;
+    }
+    case "magazine":
+      slots = [
+        slot(0.055, 0.08, 0.62, 0.72),
+        slot(0.58, 0.5, 0.36, 0.38, { rotation: 2, z: 3 }),
+        slot(0.7, 0.09, 0.24, 0.31, { rotation: -2, z: 3 }),
+        slot(0.08, 0.73, 0.3, 0.2, { rotation: -3, z: 4 })
+      ];
+      decor = [
+        { type: "text", text: "FRAME\nPOST", x: 0.055, y: 0.82, width: 0.46, height: 0.15, size: 0.07, z: 5 },
+        { type: "line", x: 0.7, y: 0.045, width: 0.24, height: 0.002, z: 5 }
+      ];
+      break;
+    case "editorial":
+      slots = safeCount === 1 ? [slot(0.08, 0.15, 0.84, 0.7)] : [slot(0.07, 0.13, 0.86, 0.52), ...equalColumns(safeCount - 1, 0.07, 0.025).map((entry) => ({ ...entry, y: 0.7, height: 0.2 }))];
+      decor = [{ type: "text", text: "THE EDIT", x: 0.07, y: 0.045, width: 0.55, height: 0.07, size: 0.055, z: 5 }, { type: "line", x: 0.07, y: 0.94, width: 0.86, height: 0.002, z: 5 }];
+      break;
+    case "poster":
+      slots = [slot(0.055, 0.24, 0.89, 0.69), ...equalColumns(Math.max(1, safeCount - 1), 0.055, 0.02).map((entry) => ({ ...entry, y: 0.06, height: 0.14 }))].slice(0, safeCount);
+      decor = [{ type: "text", text: "LIVE", x: 0.05, y: 0.01, width: 0.85, height: 0.2, size: 0.16, z: 1, opacity: 0.25 }];
+      break;
+    case "cover-story":
+      slots = [slot(0.12, 0.09, 0.76, 0.82, { shape: "arch" }), slot(0.05, 0.67, 0.25, 0.25, { shape: "circle", z: 4 }), slot(0.7, 0.67, 0.25, 0.25, { shape: "circle", z: 4 }), slot(0.38, 0.7, 0.24, 0.22, { z: 4 })];
+      decor = [{ type: "text", text: "ISSUE 01", x: 0.32, y: 0.025, width: 0.36, height: 0.05, size: 0.04, z: 5 }];
+      break;
+    case "minimal-caption":
+      slots = [slot(0.08, 0.08, 0.84, 0.7), ...equalColumns(Math.max(1, safeCount - 1), 0.08, 0.025).map((entry) => ({ ...entry, y: 0.81, height: 0.11 }))].slice(0, safeCount);
+      decor = [{ type: "text", text: "A MOMENT / 01", x: 0.08, y: 0.79, width: 0.5, height: 0.05, size: 0.027, z: 5 }];
+      break;
+    case "panorama":
+      slots = [slot(0.05, 0.32, 0.9, 0.36), slot(0.05, 0.07, 0.42, 0.2), slot(0.53, 0.73, 0.42, 0.2), slot(0.05, 0.73, 0.3, 0.2)].slice(0, safeCount);
+      decor = [{ type: "text", text: "WIDE / 01", x: 0.52, y: 0.09, width: 0.43, height: 0.08, size: 0.045, z: 5 }];
+      break;
+    case "contact-sheet":
+      slots = gridSlots(safeCount, 0.085, 0.055).map((entry, index) => ({ ...entry, frame: "polaroid", rotation: index % 2 ? 1 : -1 }));
+      decor = [{ type: "text", text: "CONTACT / 001", x: 0.085, y: 0.025, width: 0.5, height: 0.05, size: 0.035, z: 5 }];
+      break;
+    case "mosaic-a": slots = sideStack("right"); break;
+    case "mosaic-b": {
+      if (safeCount === 1) slots = gridSlots(1);
+      else slots = [slot(0.05, 0.05, 0.9, 0.56), ...equalColumns(safeCount - 1, 0.05, 0.02).map((entry) => ({ ...entry, y: 0.64, height: 0.31 }))];
+      break;
+    }
+    case "staggered":
+      slots = Array.from({ length: safeCount }, (_, index) => slot(index % 2 ? 0.22 : 0.06, 0.05 + index * (0.9 / safeCount), 0.72, 0.72 / safeCount, { rotation: index % 2 ? 1.5 : -1.5 }));
+      break;
+    case "overlap":
+      slots = [slot(0.08, 0.08, 0.62, 0.62, { rotation: -6, z: 2 }), slot(0.31, 0.28, 0.62, 0.62, { rotation: 5, z: 3 }), slot(0.06, 0.54, 0.48, 0.38, { rotation: -2, z: 4 }), slot(0.53, 0.05, 0.39, 0.32, { rotation: 7, z: 5 })];
+      break;
+    case "polaroid":
+      slots = [slot(0.1, 0.08, 0.62, 0.58, { rotation: -7, frame: "polaroid", z: 2 }), slot(0.31, 0.3, 0.59, 0.58, { rotation: 6, frame: "polaroid", z: 3 }), slot(0.06, 0.61, 0.44, 0.31, { rotation: -3, frame: "polaroid", z: 4 }), slot(0.58, 0.07, 0.34, 0.3, { rotation: 4, frame: "polaroid", z: 5 })];
+      break;
+    case "scrapbook":
+      slots = [slot(0.08, 0.08, 0.58, 0.52, { rotation: -5, frame: "polaroid" }), slot(0.4, 0.39, 0.52, 0.5, { rotation: 4, frame: "polaroid", z: 3 }), slot(0.06, 0.64, 0.37, 0.29, { rotation: -2, frame: "polaroid", z: 4 }), slot(0.65, 0.07, 0.29, 0.27, { rotation: 7, frame: "polaroid", z: 4 })];
+      decor = slots.slice(0, safeCount).map((entry, index) => ({ type: "tape", x: entry.x + entry.width * 0.28, y: entry.y - 0.015, width: entry.width * 0.42, height: 0.045, rotation: index % 2 ? 5 : -4, z: 7 }));
+      break;
+    case "diagonal": slots = equalColumns(safeCount, 0.035, -0.015).map((entry, index) => ({ ...entry, shape: "diagonal", rotation: index % 2 ? 1 : -1 })); break;
+    case "torn-paper":
+      slots = [slot(0.06, 0.07, 0.88, 0.84, { shape: "torn" }), slot(0.54, 0.52, 0.4, 0.38, { shape: "torn", rotation: 3, z: 4 }), slot(0.06, 0.65, 0.38, 0.28, { shape: "torn", rotation: -3, z: 5 }), slot(0.65, 0.08, 0.28, 0.28, { shape: "torn", rotation: 4, z: 5 })];
+      decor = [{ type: "paper", x: 0.03, y: 0.04, width: 0.94, height: 0.9, rotation: -1, z: 1 }];
+      break;
+    case "torn-duo": slots = equalColumns(safeCount, 0.035, -0.018).map((entry, index) => ({ ...entry, shape: "torn", rotation: index % 2 ? 1.2 : -1.2 })); break;
+    case "torn-stack": slots = equalRows(safeCount, 0.035, -0.012).map((entry, index) => ({ ...entry, shape: "torn", rotation: index % 2 ? -1 : 1 })); break;
+    case "filmstrip":
+      canvasColor = "#080808";
+      slots = equalRows(safeCount, 0.095, 0.04).map((entry) => ({ ...entry, x: 0.12, width: 0.76, shape: "rounded" }));
+      for (let index = 0; index < 11; index += 1) {
+        decor.push({ type: "sprocket", x: 0.025, y: 0.035 + index * 0.087, width: 0.045, height: 0.035, z: 5 });
+        decor.push({ type: "sprocket", x: 0.93, y: 0.035 + index * 0.087, width: 0.045, height: 0.035, z: 5 });
+      }
+      decor.push({ type: "text", text: "FRAME 01", x: 0.12, y: 0.02, width: 0.3, height: 0.04, size: 0.025, z: 5 });
+      break;
+    case "grid":
+    default: slots = gridSlots(safeCount); break;
   }
+  return { slots: slots.slice(0, safeCount), decor, canvasColor };
+}
+
+function mediaTransformStyle(item) {
+  const zoom = item?.zoom || 1;
+  const x = item?.positionX || 0;
+  const y = item?.positionY || 0;
+  const translateX = -x * Math.max(0.08, zoom - 1) * 0.34;
+  const translateY = -y * Math.max(0.08, zoom - 1) * 0.34;
+  return {
+    objectPosition: `${50 + x / 2}% ${50 + y / 2}%`,
+    transform: `translate(${translateX}%, ${translateY}%) scale(${zoom})`
+  };
+}
+
+function appendPreviewDecor(preview, decor, canvasColor) {
+  decor.forEach((entry) => {
+    const element = document.createElement("div");
+    element.className = `layout-decor ${entry.type}`;
+    element.style.left = `${entry.x * 100}%`;
+    element.style.top = `${entry.y * 100}%`;
+    element.style.width = `${entry.width * 100}%`;
+    element.style.height = `${entry.height * 100}%`;
+    element.style.zIndex = String(entry.z || 1);
+    element.style.opacity = String(entry.opacity ?? 1);
+    if (entry.rotation) element.style.transform = `rotate(${entry.rotation}deg)`;
+    if (entry.type === "text") {
+      element.textContent = entry.text;
+      element.style.whiteSpace = "pre-line";
+      element.style.fontSize = `${Math.max(0.55, entry.size * 12)}rem`;
+      element.style.color = entry.color || getContrastColor(canvasColor);
+    }
+    if (entry.type === "line") element.style.color = entry.color || getContrastColor(canvasColor);
+    preview.append(element);
+  });
 }
 
 function renderLayoutPreview() {
   const preview = layoutElements.preview;
   preview.replaceChildren();
   preview.className = `layout-preview template-${layoutState.template}${layoutState.format === "square" ? " layout-square" : ""}${layoutState.format === "story" ? " layout-story" : ""}`;
-  preview.style.setProperty("--layout-bg", layoutState.color);
   const slotCount = Math.max(layoutState.items.length, 1);
-  for (let index = 0; index < slotCount; index += 1) {
-    const slot = document.createElement("div");
-    slot.className = "layout-slot";
+  const plan = getLayoutPlan(layoutState.template, slotCount);
+  const canvasColor = plan.canvasColor || layoutState.color;
+  preview.style.setProperty("--layout-bg", canvasColor);
+  appendPreviewDecor(preview, plan.decor.filter((entry) => (entry.z || 1) < 2), canvasColor);
+  plan.slots.forEach((entry, index) => {
+    const slotElement = document.createElement("div");
+    slotElement.className = `layout-slot shape-${entry.shape}${entry.frame ? ` frame-${entry.frame}` : ""}${layoutState.selectedIndex === index ? " selected" : ""}`;
+    slotElement.style.left = `${entry.x * 100}%`;
+    slotElement.style.top = `${entry.y * 100}%`;
+    slotElement.style.width = `${entry.width * 100}%`;
+    slotElement.style.height = `${entry.height * 100}%`;
+    slotElement.style.zIndex = String(entry.z || 2);
+    slotElement.style.transform = `rotate(${entry.rotation || 0}deg)`;
     const item = layoutState.items[index];
     if (item) {
-      slot.append(createPreviewMedia(item));
+      const media = createPreviewMedia(item);
+      const mediaStyle = mediaTransformStyle(item);
+      media.style.objectPosition = mediaStyle.objectPosition;
+      media.style.transform = mediaStyle.transform;
+      slotElement.append(media);
       const number = document.createElement("span");
       number.className = "layout-slot-index";
       number.textContent = String(index + 1);
       const kind = document.createElement("span");
       kind.className = "layout-media-kind";
       kind.textContent = layoutKindLabel(item);
-      slot.append(number, kind);
+      slotElement.append(number, kind);
+      slotElement.tabIndex = 0;
+      slotElement.setAttribute("role", "button");
+      slotElement.setAttribute("aria-label", `Edit tile ${index + 1}`);
+      slotElement.addEventListener("click", () => { if (!layoutState.busy) { layoutState.selectedIndex = index; renderLayoutStudio(); } });
+      slotElement.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); slotElement.click(); } });
     } else {
       const empty = document.createElement("span");
       empty.className = "layout-slot-empty";
       empty.textContent = "+";
-      slot.append(empty);
+      slotElement.append(empty);
     }
-    preview.append(slot);
-  }
-  applyPreviewGrid();
+    preview.append(slotElement);
+  });
+  appendPreviewDecor(preview, plan.decor.filter((entry) => (entry.z || 1) >= 2), canvasColor);
   const format = LAYOUT_FORMATS[layoutState.format];
   layoutElements.previewBadge.textContent = `${format.label} · ${layoutHasMotion() ? "MOTION" : "STILL"}`;
+}
+
+function renderTemplateOptions() {
+  layoutElements.templateOptions.replaceChildren();
+  const templates = LAYOUT_TEMPLATES.filter((template) => layoutState.category === "all" || template.category === layoutState.category);
+  templates.forEach((template) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `layout-template${layoutState.template === template.id ? " active" : ""}`;
+    button.dataset.layoutTemplate = template.id;
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", String(layoutState.template === template.id));
+    const miniature = document.createElement("span");
+    miniature.className = "layout-template-mini";
+    const plan = getLayoutPlan(template.id, 4);
+    miniature.style.background = plan.canvasColor || "rgba(255,255,255,.025)";
+    plan.slots.forEach((entry) => {
+      const tile = document.createElement("i");
+      tile.style.left = `${entry.x * 100}%`;
+      tile.style.top = `${entry.y * 100}%`;
+      tile.style.width = `${entry.width * 100}%`;
+      tile.style.height = `${entry.height * 100}%`;
+      tile.style.transform = `rotate(${entry.rotation || 0}deg)`;
+      tile.style.borderRadius = entry.shape === "circle" ? "50%" : entry.shape === "torn" ? "0" : "2px";
+      miniature.append(tile);
+    });
+    const label = document.createElement("strong");
+    label.textContent = template.name;
+    button.append(miniature, label);
+    layoutElements.templateOptions.append(button);
+  });
 }
 
 function renderLayoutTray() {
@@ -219,7 +460,7 @@ function renderLayoutTray() {
     button.className = `layout-media-thumb${layoutState.selectedIndex === index ? " selected" : ""}`;
     button.tabIndex = 0;
     button.setAttribute("role", "button");
-    button.setAttribute("aria-label", `Media ${index + 1}. Tap two tiles to swap.`);
+    button.setAttribute("aria-label", `Edit media ${index + 1}`);
     button.append(createPreviewMedia(item));
     const kind = document.createElement("span");
     kind.className = "layout-media-kind";
@@ -234,37 +475,45 @@ function renderLayoutTray() {
       if (layoutState.busy) return;
       URL.revokeObjectURL(item.url);
       layoutState.items.splice(index, 1);
-      layoutState.selectedIndex = -1;
+      if (!layoutState.items.length) layoutState.selectedIndex = -1;
+      else if (layoutState.selectedIndex >= layoutState.items.length) layoutState.selectedIndex = layoutState.items.length - 1;
+      else if (layoutState.selectedIndex > index) layoutState.selectedIndex -= 1;
       renderLayoutStudio();
     });
     button.append(kind, remove);
-    button.addEventListener("click", () => {
-      if (layoutState.busy) return;
-      if (layoutState.selectedIndex < 0) {
-        layoutState.selectedIndex = index;
-      } else if (layoutState.selectedIndex === index) {
-        layoutState.selectedIndex = -1;
-      } else {
-        const selected = layoutState.selectedIndex;
-        [layoutState.items[selected], layoutState.items[index]] = [layoutState.items[index], layoutState.items[selected]];
-        layoutState.selectedIndex = -1;
-      }
-      renderLayoutStudio();
-    });
-    button.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        button.click();
-      }
-    });
+    button.addEventListener("click", () => { if (!layoutState.busy) { layoutState.selectedIndex = index; renderLayoutStudio(); } });
+    button.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); button.click(); } });
     layoutElements.mediaTray.append(button);
   });
   layoutElements.mediaCount.textContent = `${layoutState.items.length} / ${MAX_LAYOUT_ITEMS}`;
 }
 
+function positionLabel(value, negative, positive) {
+  if (Math.abs(value) < 2) return "Center";
+  return `${value < 0 ? negative : positive} ${Math.abs(value)}%`;
+}
+
+function renderCropEditor() {
+  const item = layoutState.items[layoutState.selectedIndex];
+  layoutElements.cropEditor.hidden = !item;
+  if (!item) return;
+  layoutElements.selectedLabel.textContent = `Tile ${layoutState.selectedIndex + 1} · ${layoutKindLabel(item)}`;
+  layoutElements.zoomRange.value = String(Math.round((item.zoom || 1) * 100));
+  layoutElements.xRange.value = String(item.positionX || 0);
+  layoutElements.yRange.value = String(item.positionY || 0);
+  layoutElements.zoomValue.value = `${layoutElements.zoomRange.value}%`;
+  layoutElements.xValue.value = positionLabel(item.positionX || 0, "Left", "Right");
+  layoutElements.yValue.value = positionLabel(item.positionY || 0, "Up", "Down");
+  [layoutElements.zoomRange, layoutElements.xRange, layoutElements.yRange, layoutElements.resetCrop].forEach((control) => { control.disabled = layoutState.busy; });
+  layoutElements.moveLeft.disabled = layoutState.busy || layoutState.selectedIndex <= 0;
+  layoutElements.moveRight.disabled = layoutState.busy || layoutState.selectedIndex >= layoutState.items.length - 1;
+}
+
 function renderLayoutStudio() {
   renderLayoutPreview();
+  renderTemplateOptions();
   renderLayoutTray();
+  renderCropEditor();
   layoutElements.exportButton.disabled = layoutState.busy || !layoutState.items.length;
   layoutElements.addMedia.disabled = layoutState.busy || layoutState.items.length >= MAX_LAYOUT_ITEMS;
 }
@@ -284,6 +533,7 @@ async function addLayoutFiles(fileList) {
   const results = await Promise.allSettled(files.slice(0, available).map(decodeLayoutFile));
   const loaded = results.filter((result) => result.status === "fulfilled").map((result) => result.value);
   layoutState.items.push(...loaded);
+  if (layoutState.selectedIndex < 0 && layoutState.items.length) layoutState.selectedIndex = 0;
   layoutState.busy = false;
   layoutElements.inputEmpty.value = "";
   layoutElements.inputAdd.value = "";
@@ -294,47 +544,6 @@ async function addLayoutFiles(fileList) {
   else layoutElements.toast.classList.remove("visible");
 }
 
-function getLayoutRects(template, count, width, height) {
-  const outer = Math.round(width * 0.035);
-  const gap = Math.round(width * 0.018);
-  const innerWidth = width - outer * 2;
-  const innerHeight = height - outer * 2;
-  if (count <= 1) return [{ x: outer, y: outer, width: innerWidth, height: innerHeight }];
-  if (template === "split") {
-    const cellWidth = (innerWidth - gap * (count - 1)) / count;
-    return Array.from({ length: count }, (_, index) => ({ x: outer + index * (cellWidth + gap), y: outer, width: cellWidth, height: innerHeight }));
-  }
-  if (template === "stack") {
-    const cellHeight = (innerHeight - gap * (count - 1)) / count;
-    return Array.from({ length: count }, (_, index) => ({ x: outer, y: outer + index * (cellHeight + gap), width: innerWidth, height: cellHeight }));
-  }
-  if (template === "focus") {
-    const sideWidth = Math.round(innerWidth * 0.37);
-    const mainWidth = innerWidth - sideWidth - gap;
-    const rows = count - 1;
-    const rowHeight = (innerHeight - gap * (rows - 1)) / rows;
-    return [
-      { x: outer, y: outer, width: mainWidth, height: innerHeight },
-      ...Array.from({ length: rows }, (_, index) => ({ x: outer + mainWidth + gap, y: outer + index * (rowHeight + gap), width: sideWidth, height: rowHeight }))
-    ];
-  }
-  if (count === 2) {
-    const cellWidth = (innerWidth - gap) / 2;
-    return [
-      { x: outer, y: outer, width: cellWidth, height: innerHeight },
-      { x: outer + cellWidth + gap, y: outer, width: cellWidth, height: innerHeight }
-    ];
-  }
-  const cellWidth = (innerWidth - gap) / 2;
-  const cellHeight = (innerHeight - gap) / 2;
-  return Array.from({ length: count }, (_, index) => ({
-    x: outer + (index % 2) * (cellWidth + gap),
-    y: outer + Math.floor(index / 2) * (cellHeight + gap),
-    width: cellWidth,
-    height: cellHeight
-  }));
-}
-
 function getDrawableSize(source) {
   return {
     width: source.displayWidth || source.videoWidth || source.naturalWidth || source.width,
@@ -342,20 +551,128 @@ function getDrawableSize(source) {
   };
 }
 
-function drawLayoutCover(ctx, source, rect, draw = null) {
+function getContrastColor(color) {
+  const value = color?.replace("#", "") || "17141b";
+  const normalized = value.length === 3 ? value.split("").map((character) => character + character).join("") : value;
+  const red = parseInt(normalized.slice(0, 2), 16) || 0;
+  const green = parseInt(normalized.slice(2, 4), 16) || 0;
+  const blue = parseInt(normalized.slice(4, 6), 16) || 0;
+  return (red * 299 + green * 587 + blue * 114) / 1000 > 160 ? "#17141b" : "#ffffff";
+}
+
+function addTornPath(ctx, rect) {
+  const { x, y, width, height } = rect;
+  const jitter = [0.015, -0.008, 0.012, -0.014, 0.006, -0.01, 0.014, -0.004];
+  const steps = 12;
+  ctx.moveTo(x, y + height * jitter[0]);
+  for (let index = 0; index <= steps; index += 1) ctx.lineTo(x + width * index / steps, y + height * jitter[index % jitter.length]);
+  for (let index = 0; index <= steps; index += 1) ctx.lineTo(x + width + width * jitter[index % jitter.length], y + height * index / steps);
+  for (let index = steps; index >= 0; index -= 1) ctx.lineTo(x + width * index / steps, y + height + height * jitter[(index + 3) % jitter.length]);
+  for (let index = steps; index >= 0; index -= 1) ctx.lineTo(x + width * jitter[(index + 5) % jitter.length], y + height * index / steps);
+  ctx.closePath();
+}
+
+function addSlotPath(ctx, rect, shape) {
+  ctx.beginPath();
+  if (shape === "circle") {
+    ctx.ellipse(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, rect.height / 2, 0, 0, Math.PI * 2);
+  } else if (shape === "arch") {
+    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, [rect.width / 2, rect.width / 2, 14, 14]);
+  } else if (shape === "diagonal") {
+    ctx.moveTo(rect.x + rect.width * 0.1, rect.y);
+    ctx.lineTo(rect.x + rect.width, rect.y);
+    ctx.lineTo(rect.x + rect.width * 0.9, rect.y + rect.height);
+    ctx.lineTo(rect.x, rect.y + rect.height);
+    ctx.closePath();
+  } else if (shape === "torn") {
+    addTornPath(ctx, rect);
+  } else {
+    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, Math.max(8, Math.min(rect.width, rect.height) * 0.035));
+  }
+}
+
+function drawLayoutCover(ctx, source, rect, item, draw = null) {
   const size = getDrawableSize(source);
-  const scale = Math.max(rect.width / size.width, rect.height / size.height);
+  const zoom = item?.zoom || 1;
+  const scale = Math.max(rect.width / size.width, rect.height / size.height) * zoom;
   const width = size.width * scale;
   const height = size.height * scale;
-  const x = rect.x + (rect.width - width) / 2;
-  const y = rect.y + (rect.height - height) / 2;
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(rect.x, rect.y, rect.width, rect.height, Math.max(10, rect.width * 0.025));
-  ctx.clip();
+  const maxPanX = Math.max(0, (width - rect.width) / 2);
+  const maxPanY = Math.max(0, (height - rect.height) / 2);
+  const x = rect.x + (rect.width - width) / 2 - maxPanX * (item?.positionX || 0) / 100;
+  const y = rect.y + (rect.height - height) / 2 - maxPanY * (item?.positionY || 0) / 100;
   if (draw) draw(ctx, x, y, width, height);
   else ctx.drawImage(source, x, y, width, height);
+}
+
+function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
+  const width = entry.width * canvasWidth;
+  const height = entry.height * canvasHeight;
+  const centerX = (entry.x + entry.width / 2) * canvasWidth;
+  const centerY = (entry.y + entry.height / 2) * canvasHeight;
+  const rect = { x: -width / 2, y: -height / 2, width, height };
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.rotate((entry.rotation || 0) * Math.PI / 180);
+  if (entry.frame === "polaroid") {
+    const border = Math.max(5, width * 0.028);
+    ctx.fillStyle = "#ffffff";
+    ctx.shadowColor = "rgba(0,0,0,.34)";
+    ctx.shadowBlur = Math.max(12, width * 0.06);
+    ctx.shadowOffsetY = Math.max(5, height * 0.025);
+    ctx.fillRect(rect.x - border, rect.y - border, rect.width + border * 2, rect.height + border * 4.2);
+  }
+  addSlotPath(ctx, rect, entry.shape);
+  ctx.fillStyle = "#111111";
+  ctx.shadowColor = "rgba(0,0,0,.22)";
+  ctx.shadowBlur = Math.max(8, width * 0.035);
+  ctx.shadowOffsetY = Math.max(3, height * 0.018);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  addSlotPath(ctx, rect, entry.shape);
+  ctx.clip();
+  if (source.kind === "sample") {
+    drawLayoutCover(ctx, source.value, rect, item, (target, x, y, drawWidth, drawHeight) => source.value.draw(target, x, y, drawWidth, drawHeight));
+  } else {
+    drawLayoutCover(ctx, source.value, rect, item);
+  }
   ctx.restore();
+}
+
+function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
+  entries.forEach((entry) => {
+    const x = entry.x * canvasWidth;
+    const y = entry.y * canvasHeight;
+    const width = entry.width * canvasWidth;
+    const height = entry.height * canvasHeight;
+    ctx.save();
+    ctx.globalAlpha = entry.opacity ?? 1;
+    ctx.translate(x + width / 2, y + height / 2);
+    ctx.rotate((entry.rotation || 0) * Math.PI / 180);
+    if (entry.type === "text") {
+      ctx.fillStyle = entry.color || getContrastColor(color);
+      ctx.font = `900 ${Math.max(12, canvasWidth * entry.size)}px Inter, Arial, sans-serif`;
+      ctx.textBaseline = "top";
+      entry.text.split("\n").forEach((line, index) => ctx.fillText(line, -width / 2, -height / 2 + index * canvasWidth * entry.size * 0.84, width));
+    } else if (entry.type === "line") {
+      ctx.fillStyle = entry.color || getContrastColor(color);
+      ctx.fillRect(-width / 2, -height / 2, width, Math.max(2, height));
+    } else if (entry.type === "paper") {
+      ctx.fillStyle = "#f4efe6";
+      ctx.shadowColor = "rgba(0,0,0,.22)";
+      ctx.shadowBlur = canvasWidth * 0.025;
+      addTornPath(ctx, { x: -width / 2, y: -height / 2, width, height });
+      ctx.fill();
+    } else if (entry.type === "tape") {
+      ctx.fillStyle = "rgba(239,216,154,.86)";
+      ctx.fillRect(-width / 2, -height / 2, width, height);
+    } else if (entry.type === "sprocket") {
+      ctx.fillStyle = "rgba(255,255,255,.72)";
+      ctx.roundRect(-width / 2, -height / 2, width, height, Math.max(2, width * 0.15));
+      ctx.fill();
+    }
+    ctx.restore();
+  });
 }
 
 function drawLayoutCanvas(canvas, sources) {
@@ -367,17 +684,17 @@ function drawLayoutCanvas(canvas, sources) {
   const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.fillStyle = layoutState.color;
+  const plan = getLayoutPlan(layoutState.template, sources.length);
+  const canvasColor = plan.canvasColor || layoutState.color;
+  ctx.fillStyle = canvasColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const rects = getLayoutRects(layoutState.template, sources.length, canvas.width, canvas.height);
-  sources.forEach((source, index) => {
-    if (!source) return;
-    if (source.kind === "sample") {
-      drawLayoutCover(ctx, source.value, rects[index], (target, x, y, width, height) => source.value.draw(target, x, y, width, height));
-    } else {
-      drawLayoutCover(ctx, source.value, rects[index]);
-    }
-  });
+  drawCanvasDecor(ctx, plan.decor.filter((entry) => (entry.z || 1) < 2), canvas.width, canvas.height, canvasColor);
+  plan.slots
+    .map((entry, index) => ({ entry, index, source: sources[index] }))
+    .filter(({ source }) => source)
+    .sort((a, b) => (a.entry.z || 2) - (b.entry.z || 2))
+    .forEach(({ entry, index, source }) => drawLayoutSlot(ctx, source, entry, layoutState.items[index], canvas.width, canvas.height));
+  drawCanvasDecor(ctx, plan.decor.filter((entry) => (entry.z || 1) >= 2), canvas.width, canvas.height, canvasColor);
 }
 
 function canvasToJpeg(canvas) {
@@ -635,6 +952,14 @@ layoutElements.inputAdd.addEventListener("change", (event) => addLayoutFiles(eve
 layoutElements.addMedia.addEventListener("click", () => layoutElements.inputAdd.click());
 layoutElements.close.addEventListener("click", () => { if (!layoutState.busy) layoutElements.dialog.close(); });
 
+layoutElements.categoryOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-layout-category]");
+  if (!button || layoutState.busy) return;
+  layoutState.category = button.dataset.layoutCategory;
+  layoutElements.categoryOptions.querySelectorAll("[data-layout-category]").forEach((option) => option.classList.toggle("active", option === button));
+  renderTemplateOptions();
+});
+
 layoutElements.templateOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-layout-template]");
   if (!button || layoutState.busy) return;
@@ -646,6 +971,41 @@ layoutElements.templateOptions.addEventListener("click", (event) => {
   });
   renderLayoutPreview();
 });
+
+function updateSelectedCrop() {
+  const item = layoutState.items[layoutState.selectedIndex];
+  if (!item || layoutState.busy) return;
+  item.zoom = Number(layoutElements.zoomRange.value) / 100;
+  item.positionX = Number(layoutElements.xRange.value);
+  item.positionY = Number(layoutElements.yRange.value);
+  renderLayoutPreview();
+  renderCropEditor();
+}
+
+layoutElements.zoomRange.addEventListener("input", updateSelectedCrop);
+layoutElements.xRange.addEventListener("input", updateSelectedCrop);
+layoutElements.yRange.addEventListener("input", updateSelectedCrop);
+layoutElements.resetCrop.addEventListener("click", () => {
+  const item = layoutState.items[layoutState.selectedIndex];
+  if (!item || layoutState.busy) return;
+  item.zoom = 1;
+  item.positionX = 0;
+  item.positionY = 0;
+  renderLayoutPreview();
+  renderCropEditor();
+});
+
+function moveSelectedItem(offset) {
+  if (layoutState.busy) return;
+  const target = layoutState.selectedIndex + offset;
+  if (layoutState.selectedIndex < 0 || target < 0 || target >= layoutState.items.length) return;
+  [layoutState.items[layoutState.selectedIndex], layoutState.items[target]] = [layoutState.items[target], layoutState.items[layoutState.selectedIndex]];
+  layoutState.selectedIndex = target;
+  renderLayoutStudio();
+}
+
+layoutElements.moveLeft.addEventListener("click", () => moveSelectedItem(-1));
+layoutElements.moveRight.addEventListener("click", () => moveSelectedItem(1));
 
 layoutElements.formatOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-layout-format]");
