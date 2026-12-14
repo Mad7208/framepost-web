@@ -294,12 +294,19 @@
             </div>
             <div>
               <span class="setting-label">Canvas</span>
-              <div class="layout-color-group" id="layoutColorOptions" role="radiogroup" aria-label="Layout background">
-                <button class="layout-color active" type="button" data-layout-color="#17141b" style="--color:#17141b" aria-label="Charcoal" aria-checked="true"></button>
-                <button class="layout-color" type="button" data-layout-color="#f1e9dc" style="--color:#f1e9dc" aria-label="Cream" aria-checked="false"></button>
-                <button class="layout-color" type="button" data-layout-color="#ffffff" style="--color:#ffffff" aria-label="White" aria-checked="false"></button>
-                <button class="layout-color" type="button" data-layout-color="#000000" style="--color:#000000" aria-label="Black" aria-checked="false"></button>
+              <div class="layout-background-row">
+                <div class="layout-color-group" id="layoutColorOptions" role="radiogroup" aria-label="Layout background color">
+                  <button class="layout-color active" type="button" data-layout-color="#17141b" style="--color:#17141b" aria-label="Charcoal" aria-checked="true"></button>
+                  <button class="layout-color" type="button" data-layout-color="#f1e9dc" style="--color:#f1e9dc" aria-label="Cream" aria-checked="false"></button>
+                  <button class="layout-color" type="button" data-layout-color="#ffffff" style="--color:#ffffff" aria-label="White" aria-checked="false"></button>
+                  <button class="layout-color" type="button" data-layout-color="#000000" style="--color:#000000" aria-label="Black" aria-checked="false"></button>
+                </div>
+                <button class="layout-background-photo" id="chooseLayoutBackground" type="button" aria-label="Choose a background photo">
+                  <span class="layout-background-thumb" id="layoutBackgroundThumb" aria-hidden="true">+</span><span>Photo</span>
+                </button>
+                <input id="layoutBackgroundInput" type="file" accept="image/*" hidden />
               </div>
+              <button class="layout-clear-background" id="clearLayoutBackground" type="button" hidden>Remove background photo</button>
             </div>
           </div>
         </section>

@@ -53,6 +53,7 @@ const layoutState = {
   category: "all",
   format: "portrait",
   color: "#17141b",
+  background: null,
   selectedIndex: -1,
   busy: false,
   cancel: false,
@@ -74,6 +75,10 @@ const layoutElements = {
   categoryOptions: document.querySelector("#layoutCategoryOptions"),
   formatOptions: document.querySelector("#layoutFormatOptions"),
   colorOptions: document.querySelector("#layoutColorOptions"),
+  backgroundInput: document.querySelector("#layoutBackgroundInput"),
+  chooseBackground: document.querySelector("#chooseLayoutBackground"),
+  backgroundThumb: document.querySelector("#layoutBackgroundThumb"),
+  clearBackground: document.querySelector("#clearLayoutBackground"),
   mediaTray: document.querySelector("#layoutMediaTray"),
   mediaCount: document.querySelector("#layoutMediaCount"),
   addMedia: document.querySelector("#addLayoutMediaButton"),
@@ -175,6 +180,29 @@ async function decodeLayoutFile(file) {
     URL.revokeObjectURL(url);
     throw error;
   }
+}
+
+async function decodeLayoutBackground(file) {
+  if (!file || (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || ""))) {
+    throw new Error("Choose a photo for the background.");
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.decoding = "async";
+    image.src = url;
+    await image.decode();
+    return { file, url, image };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw new Error("That background photo couldn’t be opened.");
+  }
+}
+
+function clearLayoutBackground(render = true) {
+  if (layoutState.background?.url) URL.revokeObjectURL(layoutState.background.url);
+  layoutState.background = null;
+  if (render) renderLayoutStudio();
 }
 
 function layoutHasMotion() {
@@ -550,6 +578,9 @@ function renderLayoutPreview() {
   const plan = getLayoutPlan(layoutState.template, slotCount);
   const canvasColor = plan.canvasColor || layoutState.color;
   preview.style.setProperty("--layout-bg", canvasColor);
+  preview.style.backgroundImage = layoutState.background ? `url("${layoutState.background.url}")` : "";
+  preview.style.backgroundPosition = "center";
+  preview.style.backgroundSize = "cover";
   appendPreviewDecor(preview, plan.decor.filter((entry) => (entry.z || 1) < 2), canvasColor);
   plan.slots.forEach((entry, index) => {
     const slotElement = document.createElement("div");
@@ -680,11 +711,28 @@ function renderCropEditor() {
   layoutElements.moveRight.disabled = layoutState.busy || layoutState.selectedIndex >= layoutState.items.length - 1;
 }
 
+function renderBackgroundControls() {
+  const hasBackground = Boolean(layoutState.background);
+  layoutElements.chooseBackground.classList.toggle("active", hasBackground);
+  layoutElements.chooseBackground.setAttribute("aria-pressed", String(hasBackground));
+  layoutElements.chooseBackground.disabled = layoutState.busy;
+  layoutElements.backgroundThumb.textContent = hasBackground ? "" : "+";
+  layoutElements.backgroundThumb.style.backgroundImage = hasBackground ? `url("${layoutState.background.url}")` : "";
+  layoutElements.clearBackground.hidden = !hasBackground;
+  layoutElements.clearBackground.disabled = layoutState.busy;
+  layoutElements.colorOptions.querySelectorAll("[data-layout-color]").forEach((option) => {
+    const active = !hasBackground && option.dataset.layoutColor === layoutState.color;
+    option.classList.toggle("active", active);
+    option.setAttribute("aria-checked", String(active));
+  });
+}
+
 function renderLayoutStudio() {
   renderLayoutPreview();
   renderTemplateOptions();
   renderLayoutTray();
   renderCropEditor();
+  renderBackgroundControls();
   layoutElements.gestureHint.hidden = !layoutState.items.length;
   layoutElements.exportButton.disabled = layoutState.busy || !layoutState.items.length;
   layoutElements.addMedia.disabled = layoutState.busy || layoutState.items.length >= MAX_LAYOUT_ITEMS;
@@ -862,6 +910,9 @@ function drawLayoutCanvas(canvas, sources) {
   const canvasColor = plan.canvasColor || layoutState.color;
   ctx.fillStyle = canvasColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (layoutState.background?.image) {
+    drawLayoutCover(ctx, layoutState.background.image, { x: 0, y: 0, width: canvas.width, height: canvas.height }, null);
+  }
   drawCanvasDecor(ctx, plan.decor.filter((entry) => (entry.z || 1) < 2), canvas.width, canvas.height, canvasColor);
   plan.slots
     .map((entry, index) => ({ entry, index, source: sources[index] }))
@@ -1180,6 +1231,31 @@ function moveSelectedItem(offset) {
 
 layoutElements.moveLeft.addEventListener("click", () => moveSelectedItem(-1));
 layoutElements.moveRight.addEventListener("click", () => moveSelectedItem(1));
+layoutElements.chooseBackground.addEventListener("click", () => { if (!layoutState.busy) layoutElements.backgroundInput.click(); });
+layoutElements.clearBackground.addEventListener("click", () => {
+  if (layoutState.busy) return;
+  clearLayoutBackground();
+  showLayoutToast("Background photo removed.");
+});
+layoutElements.backgroundInput.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file || layoutState.busy) return;
+  layoutState.busy = true;
+  renderLayoutStudio();
+  showLayoutToast("Opening background photo…", 10000);
+  try {
+    const background = await decodeLayoutBackground(file);
+    clearLayoutBackground(false);
+    layoutState.background = background;
+    showLayoutToast("Background photo added.");
+  } catch (error) {
+    showLayoutToast(error?.message || "Couldn’t open that background photo.", 5000);
+  } finally {
+    layoutState.busy = false;
+    renderLayoutStudio();
+  }
+});
 
 layoutElements.formatOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-layout-format]");
@@ -1193,12 +1269,8 @@ layoutElements.colorOptions.addEventListener("click", (event) => {
   const button = event.target.closest("[data-layout-color]");
   if (!button || layoutState.busy) return;
   layoutState.color = button.dataset.layoutColor;
-  layoutElements.colorOptions.querySelectorAll("[data-layout-color]").forEach((option) => {
-    const active = option === button;
-    option.classList.toggle("active", active);
-    option.setAttribute("aria-checked", String(active));
-  });
-  renderLayoutPreview();
+  clearLayoutBackground(false);
+  renderLayoutStudio();
 });
 
 layoutElements.exportButton.addEventListener("click", exportLayout);
@@ -1232,6 +1304,7 @@ layoutElements.downloadResult.addEventListener("click", () => {
 
 window.addEventListener("pagehide", () => {
   layoutState.items.forEach((item) => URL.revokeObjectURL(item.url));
+  if (layoutState.background?.url) URL.revokeObjectURL(layoutState.background.url);
   releaseLayoutResult();
 });
 

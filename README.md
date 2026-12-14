@@ -11,6 +11,7 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Layout tiles can combine photos, animated GIFs, and videos on the same canvas
 - Direct touch framing: drag a tile to reposition its media and pinch with two fingers to resize it
 - Per-tile sliders remain available for precise size, horizontal position, vertical position, reset, and layer order
+- Optional full-canvas background photo behind the torn and mixed-media templates without consuming a media tile
 - Still layouts export as full-resolution JPG; motion layouts export as stable 30 FPS MP4
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
