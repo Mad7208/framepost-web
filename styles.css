@@ -483,17 +483,36 @@ html:has(.layout-dialog[open]), body:has(.layout-dialog[open]) { overflow: hidde
 .layout-slot img,.layout-slot video { width: 100%; height: 100%; display: block; object-fit: cover; pointer-events: none; }
 .shape-circle .layout-mask,.shape-circle::before { border-radius: 50%; }
 .shape-arch .layout-mask,.shape-arch::before { border-radius: 50% 50% 0 0 / 34% 34% 0 0; }
-.layout-slot .layout-mask, .layout-slot::before { clip-path: var(--tear, none); }
+.layout-slot .layout-mask { clip-path: var(--tear, none); }
+.tear-paper { position: absolute; inset: 0; pointer-events: none; clip-path: var(--fiber); }
+.tear-ink { position: absolute; background: var(--paper-color) var(--paper-image) center / cover; }
+.layout-slot.has-tear::before { display: none; }
 .layout-slot.shape-diagonal .layout-mask,.layout-slot.shape-diagonal::before { clip-path: polygon(10% 0,100% 0,90% 100%,0 100%); }
 .layout-slot.frame-paper::before,.layout-slot.frame-polaroid::before { content: ""; position: absolute; inset: -1.2cqw; background: #f5f0e8; pointer-events: none; }
 .layout-slot.frame-polaroid::before { bottom: -3.84cqw; background: white; }
-.layout-decor.paper { background: #f4efe6; }
+.layout-decor.paper, .layout-decor.reveal { overflow: hidden; }
 .layout-decor { position: absolute; pointer-events: none; }
 .layout-decor.text { font: 900 1rem/.84 Inter, Arial, sans-serif; }
 .layout-decor.tape { background: rgba(239,216,154,.86); }
 .layout-decor.line { background: currentColor; }
 .layout-decor.sprocket { border-radius: 2px; background: rgba(255,255,255,.72); }
 .studio-status { justify-content: space-between; padding: 0 14px; height: 34px; font-size: .75rem; color: #c9c6cd; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tearActions, #tearActions button { display:flex; align-items: center; height: 100%; justify-content:center; }
+#tearActions button { padding: 0 8px; gap: 5px; font-size: .8rem; font-weight: 650; color: var(--highlight); }
+#shuffleTears svg { width: 16px; height: 16px; }
+#tearSwatch { width: 14px; height: 14px; background: var(--paper-color) var(--paper-image) center / cover; border: 1px solid #999; border-radius: 50%; }
+.studio-status:has(#tearActions:not([hidden])) #layoutGestureHint { display: none; }
+.tear-palette { margin-block: 9px; gap: 5px; }
+.layout-dialog .tear-palette button { padding-inline: 9px; }
+.layout-dialog .tear-palette [data-paper-color],.tear-custom { flex: none; padding: 0; width: 30px; min-height: 30px; border-radius: 50%; border: 1px solid #777; }
+.tear-custom { position:relative; overflow:hidden; background: conic-gradient(#f55,#ff4,#5e9,#38e,#c6e,#f55); }
+.tear-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tear-palette [aria-pressed=true],.tear-custom.active { outline: 2px solid var(--highlight); outline-offset: 2px; }
+#finishTears { color:var(--highlight); }
+@media (max-width:370px) {
+  #tearActions button { padding-inline: 5px; font-size: .75rem; }
+  .layout-dialog .tear-palette button:not([data-paper-color]) { padding-inline: 6px; }
+}
 #layoutGestureHint { overflow: hidden; text-overflow: ellipsis; color: #aaa8af; }
 #studioDrawer { background: #1b1b1f; height: var(--panel-h); border-radius: 18px 18px 0 0; overflow: hidden; }
 #collapseDrawer { display: grid; width: 100%; height: 22px; place-items: center; touch-action: none; }

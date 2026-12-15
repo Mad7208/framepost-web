@@ -10,6 +10,8 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - FramePost Studio keeps the canvas visible above Layout, Adjust, Layers, and Canvas controls. Tap the active tool to collapse it or use full-screen preview.
 - Swipe through 39 templates including 15 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
 - In a template, drag and pinch to crop each photo, GIF, or video. In Freeform, drag to move a layer, pinch to resize, and twist to rotate. Double-tap to switch between moving and cropping.
+- Choose Torn → Ripped Split or Torn Stack to layer separate photos with irregular seams. Tap Shuffle tears under the canvas to change the cuts without moving the photos. Undo, drafts, and exports preserve the exact pattern. A seam already flattened into a source JPG stays part of that photo.
+- Open Tear fill beside Shuffle tears to pick a color, a separate photo, or the current canvas background. Adjust Width to reveal more or less of it. One fill spans the slide and uses no media slot.
 - Change stacking order, duplicate, hide, lock, remove, and adjust opacity. Undo and redo keep up to 24 edits during the session.
 - Pick a full-canvas background photo without using a layer, or select a solid color. Paper borders are optional.
 - Studio saves one draft with the original media in this browser’s local storage (IndexedDB), subject to available space. Use Resume Studio draft or Delete on the home screen. Clearing browser data removes the draft.

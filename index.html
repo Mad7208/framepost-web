@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=16" />
+    <link rel="stylesheet" href="styles.css?v=17" />
     <title>FramePost</title>
   </head>
   <body>
@@ -276,6 +276,13 @@
         <div class="studio-status">
           <span id="layoutPreviewBadge"></span>
           <span id="layoutGestureHint"></span>
+          <div id="tearActions" hidden>
+          <button id="shuffleTears" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c5 0 8 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3m4-6c2-2 3-3 4-3h3m-3-3 3 3-3 3"/></svg>
+            Shuffle tears
+          </button>
+          <button id="editTears" type="button"><span id="tearSwatch"></span>Tear fill</button>
+          </div>
           <span id="layoutMediaCount"></span>
         </div>
         <section id="studioDrawer" aria-label="Studio controls">
@@ -312,6 +319,23 @@
               <button id="removeLayer" type="button">Delete</button>
             </div>
             <label class="studio-range">Opacity<input id="layoutOpacityRange" type="range" min="0" max="100" value="100" /><output id="layoutOpacityValue">100%</output></label>
+          </section>
+          <section data-panel="tears" hidden>
+            <div class="studio-row">
+              <strong>Tear fill</strong>
+              <button id="resetTears" type="button">Reset</button>
+              <button id="finishTears" type="button">Done</button>
+            </div>
+            <div class="studio-row tear-palette">
+              <button type="button" data-paper-color="#e8e1d6" aria-label="Natural paper"></button>
+              <button type="button" data-paper-color="#101012" aria-label="Black paper"></button>
+              <button type="button" data-paper-color="#e42b34" aria-label="Red paper"></button>
+              <label class="tear-custom" aria-label="Custom tear color"><input id="tearColor" type="color" value="#e8e1d6" aria-label="Custom tear color"></label>
+              <button id="tearPhoto" type="button">+ Photo</button>
+              <input id="tearFile" type="file" accept="image/*" hidden>
+              <button id="tearCanvas" type="button" aria-label="Use canvas background for tears">Canvas</button>
+            </div>
+            <label class="studio-range">Width<input type="range" id="tearWidth" min="0" max="100" value="12"><output id="tearWidthValue" for="tearWidth">12%</output></label>
           </section>
           <section data-panel="canvas" hidden>
           <div class="layout-settings-row">
@@ -374,6 +398,6 @@
     </dialog>
 
     <script src="app.js" defer></script>
-    <script src="layout-studio.js?v=16" type="module"></script>
+    <script src="layout-studio.js?v=17" type="module"></script>
   </body>
 </html>

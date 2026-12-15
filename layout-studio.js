@@ -53,7 +53,9 @@ const LAYOUT_TEMPLATES = [
   { id: "filmstrip", name: "Filmstrip", category: "torn" }
 ];
 
+const defaultTears = { tearMode:"natural", tearColor:"#e8e1d6", tearPhoto:null, tearWidth:12 };
 const layoutState = {
+  ...defaultTears,
   items: [],
   template: "grid",
   category: "all",
@@ -61,6 +63,7 @@ const layoutState = {
   color: "#17141b",
   background: null,
   paper: false,
+  tearSeed: 0,
   selectedIndex: -1,
   busy: false,
   cancel: false,
@@ -482,14 +485,14 @@ const mediaUrls = new Set();
 
 // Share media across snapshots. One drag or slider adjustment creates one history entry.
 function snapshot() {
-  const { template, format, color, background, paper, selectedIndex, items } = layoutState;
-  return { template, format, color, background, paper, selectedIndex, items: items.map(item => ({ ...item })) };
+  const { template, format, color, background, paper, tearSeed, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items } = layoutState;
+  return { template, format, color, background, paper, tearSeed, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items: items.map(item => ({ ...item })) };
 }
 
 function collectMedia() {
   const used = new Set();
   for (const state of [layoutState, ...undoStack, ...redoStack]) {
-    for (const media of [...state.items, state.background]) if (media) used.add(media.url);
+    for (const media of [...state.items, state.background, state.tearPhoto]) if (media) used.add(media.url);
   }
   for (const url of mediaUrls) if (!used.has(url)) URL.revokeObjectURL(url);
   mediaUrls.clear();
@@ -534,6 +537,7 @@ function showPanel(name) {
   document.querySelectorAll("[data-panel]").forEach(el => { el.hidden = el.dataset.panel !== tool; });
   document.querySelectorAll("[data-tool]").forEach(el => el.setAttribute("aria-expanded", String(el.dataset.tool === tool)));
   if (tool === "layout") revealActive(layoutElements.templateOptions);
+  updateShuffleButton();
   if (tool === "layers") revealActive(layoutElements.mediaTray);
 }
 
@@ -565,7 +569,7 @@ function getLayoutPlan(template, count, miniature = false) {
   if (template === "free") {
     const slots = miniature ? [slot(.09,.07,.64,.54,{rotation:-8}),slot(.31,.37,.6,.55,{rotation:10})]
       : layoutState.items.map((item, i) => slot(item.cx - item.w / 2, item.cy - item.h / 2, item.w, item.h,
-        { rotation: item.angle, z: i + 2, shape: item.shape || "rect" }));
+        { rotation: item.angle, z: i + 2, shape: item.shape || "rect", tearIndex:item.tearIndex }));
     if (layoutState.paper) slots.forEach(s => { s.frame = "paper"; });
     return { slots, decor: [] };
   }
@@ -585,8 +589,18 @@ function getLayoutPlan(template, count, miniature = false) {
     const strip = equalColumns(rows,0,0).map(r => ({ ...r,y:top ? .64 : 0,height:.36 }));
     const main = slot(0,top ? 0 : .36,1,.64);
     plan.slots = top ? [main,...strip] : [...strip,main];
-  } else if (template === "ripped-split") {
-    plan.slots = equalRows(count,0,0).map((r,i) => ({ ...r, y:r.y-.009, height:r.height+.018, x:-.012,width:1.024,shape:"torn",z:2+i }));
+  } else if (count > 1 && (template === "ripped-split" || template === "torn-stack")) {
+    // Extend the lower sheet beneath the cut so even steep tears have no gaps.
+    const inset = template === "torn-stack" ? .042 : 0;
+    const h = (1-2*inset)/count;
+    plan.slots = Array.from({length:count},(_,i) => {
+      const top = inset+(i-(i ? .14 : 0))*h;
+      const bottom = i===count-1 ? 1-inset : inset+(i+1.15)*h;
+      return slot(inset,top,1-2*inset,bottom-top,{
+        shape:i ? "seam" : inset ? "torn" : "rect",
+        z:i+2, rotation:inset ? (i%2 ? 1.7 : -1.7) : 0
+      });
+    });
   } else if (count === 2 && ["ripped-trio","rough-triptych"].includes(template)) {
     plan.slots = (template === "ripped-trio" ? equalRows : equalColumns)(2,0,-.01).map(r => ({ ...r, shape:"torn" }));
   }
@@ -598,6 +612,9 @@ function getLayoutPlan(template, count, miniature = false) {
     const axis = key === "width" ? "x" : "y";
     largest[key] /= 2;
     plan.slots.push({ ...largest, [axis]: largest[axis] + largest[key] });
+  }
+  if (template === "split-print" && count === 2 && layoutState.tearMode !== "natural") {
+    plan.decor.push({type:"reveal",x:.03,y:.36,width:.94,height:.29,z:2});
   }
   if (layoutState.paper) {
     plan.slots.forEach(s => { s.frame ||= "paper"; });
@@ -613,7 +630,7 @@ function enterFreeform() {
   const active = selected();
   layoutState.items.forEach((item,i) => {
     const s = plan.slots[i];
-    Object.assign(item, { cx:s.x+s.width/2, cy:s.y+s.height/2, w:s.width, h:s.height, angle:s.rotation, shape:s.shape });
+    Object.assign(item, { cx:s.x+s.width/2, cy:s.y+s.height/2, w:s.width, h:s.height, angle:s.rotation, shape:s.shape, tearIndex:i });
   });
   // Template positions can stack out of file order. Preserve their visual order.
   layoutState.items = layoutState.items.map((item,i) => ({item,z:plan.slots[i].z}))
@@ -622,41 +639,130 @@ function enterFreeform() {
   layoutState.template = "free";
 }
 
-// Shared outlines keep the tear still during gestures and across every video frame.
-function tornOutline(shape) {
-  let seed = {torn:73, "rip-top":117, "rip-bottom":231}[shape];
-  const random = () => ((seed = (Math.imul(seed,1664525)+1013904223) >>> 0)/4294967296)-.5;
-  const points = [];
-  for (let edge = 0; edge < 4; edge++) {
-    const ripped = (shape === "rip-top" && edge === 0) || (shape === "rip-bottom" && edge === 2);
-    const samples = ripped ? 600 : shape === "torn" ? 240 : 1;
-    if (shape === "rip-bottom" && edge === 3) continue;
-    let drift = 0;
-    for (let i=0; i<samples; i++) {
-      const t = i/samples;
-      drift = drift*.91 + random()*.003;
-      let depth = .01 + drift + random()*.006;
-      if (ripped) {
-        const x = edge === 0 ? t : 1-t;
-        const slope = Math.tanh((x-.47)*7)*.056 + .014*Math.sin(11*x);
-        depth = .115 + (edge === 0 ? -slope : slope) + drift*2 + random()*.012;
-      }
-      const d = samples === 1 ? 0 : Math.max(.001,depth);
-      points.push([[t,d],[1-d,t],[1-t,1-d],[d,1-t]][edge]);
-    }
-    if (ripped) points.push(edge === 0 ? [1,points.at(-1)[1]] : [0,points.at(-1)[1]]);
-  }
-  return points;
+// Generate the same torn edge for preview, JPG and every frame of a motion export.
+// Vary both the broad path of the rip and the finer exposed paper along its edge.
+const tearShapes = new Set(["torn","rip-top","rip-bottom","seam"]);
+const outlineCache = new Map();
+function noiseSource(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let n = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    n ^= n + Math.imul(n ^ (n >>> 7), 61 | n);
+    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+  };
 }
-const tears = Object.fromEntries(["torn","rip-top","rip-bottom"].map(shape => {
-  const points = tornOutline(shape);
-  const polygon = list => "polygon(" + list.map(([x,y]) => (x*100).toFixed(2)+"% "+(y*100).toFixed(2)+"%").join(",") + ")";
-  return [shape,{points,clip:polygon(points),mini:polygon(points.filter((_,i)=> i%20===0 || i<3 || i>points.length-5))}];
-}));
+
+// Midpoint displacement adds detail at progressively smaller scales without
+// repeating teeth or a sine wave. The endpoints set the overall slope.
+function ripProfile(n, random, slope, roughness) {
+  const line = new Float32Array(n+1);
+  line[0] = -slope;
+  line[n] = slope;
+  for (let step=n; step>=2; step/=2) {
+    for (let i=0; i<n; i+=step) {
+      line[i+step/2] = (line[i]+line[i+step])/2 + (random()*2-1)*roughness;
+    }
+    roughness *= .66;
+  }
+  return line;
+}
+
+function getTear(shape, index = 0, seed = layoutState.tearSeed || 0) {
+  if (!tearShapes.has(shape)) return null;
+  const spread = layoutState.tearWidth / 12;
+  const key = [shape,index,seed,spread].join("/");
+  if (outlineCache.has(key)) return outlineCache.get(key);
+  const points = [], fiber = [], mini = [];
+  const random = noiseSource(seed ^ Math.imul(index+19,0x9e3779b1));
+  const pair = shape === "rip-top" || shape === "rip-bottom";
+  const pathRandom = pair ? noiseSource(seed ^ 0x1a364bd) : random;
+  const seam = shape === "seam";
+  const tilt = (pathRandom()>.5 ? 1 : -1)*(.023+.04*pathRandom());
+  const ridge = ripProfile(1024,pathRandom,tilt,.036+.044*pathRandom());
+  const center = .102 + pathRandom()*.033;
+  const point = (edge,t,d) => [[t,d],[1-d,t],[t,1-d],[d,t]][edge];
+  for (let edge=0; edge<4; edge++) {
+    const wide = (edge===0 && (seam || shape==="rip-top")) || (edge===2 && shape==="rip-bottom");
+    const n = wide ? 1024 : shape==="torn" ? 256 : 1;
+    const drift = ripProfile(n,random,(random()-.5)*.012,.006+.009*random());
+    const thickness = ripProfile(n,random,0,.55);
+    for (let k=0; k<=n; k++) {
+      const i = edge < 2 ? k : n-k;
+      const t = i/n;
+      if (n===1) {
+        // Only draw the two far corners of a sheet torn along one side.
+        if (edge !== (shape==="rip-bottom" ? 0 : 2)) continue;
+        const corner = point(edge,t,0);
+        points.push(corner); fiber.push(corner); mini.push(corner);
+        continue;
+      }
+      const grain = (random()-.5)*.003 + (random()<.03 ? random()*.005 : 0);
+      const depth = wide
+        ? clamp(center+(edge===2 ? -1 : 1)*ridge[i]+drift[i]*.48+grain,.025,.205)
+        : clamp(.018+drift[i]+grain,.004,.044);
+      // Widen the exposed paper without enlarging each individual fiber.
+      const base = wide ? .014 : .005;
+      const grainWidth = (random()-.5)*.6*Math.min(1,spread);
+      const pulp = base * Math.max(0,spread*clamp(.94+thickness[i]*.68,.28,1.8)+grainWidth);
+      const margin = Math.min(depth*.84,pulp*.55);
+      const cut = depth + pulp-margin;
+      const p = point(edge,t,cut);
+      points.push(p);
+      fiber.push(point(edge,t,depth-margin));
+      if (i%16===0) mini.push(p);
+    }
+  }
+  const polygon = list => "polygon(" + list.map(([x,y]) => (x*100).toFixed(3)+"% "+(y*100).toFixed(3)+"%").join(",") + ")";
+  const result = {points,fiber,clip:polygon(points),backing:polygon(fiber),mini:polygon(mini)};
+  if (outlineCache.size>=40) outlineCache.delete(outlineCache.keys().next().value);
+  outlineCache.set(key,result);
+  return result;
+}
+
+function tearPaint() {
+  const {tearMode,tearPhoto,tearColor,color,background} = layoutState;
+  if (tearMode === "canvas") return {color,photo:background};
+  return {color:tearColor,photo:tearMode === "photo" ? tearPhoto : null};
+}
+
+// Counter-rotate the texture so a single photo continues across different rips.
+function alignInk(el,entry) {
+  const ink = el.querySelector(".tear-ink");
+  if (!ink) return;
+  const cx = entry.x + entry.width/2, cy = entry.y + entry.height/2;
+  const border = entry.frame ? .012 : 0;
+  const out = LAYOUT_FORMATS[layoutState.format];
+  const vertical = border*out.width/out.height;
+  const w = entry.width+border*2, h = entry.height+vertical*2;
+  Object.assign(ink.style,{
+    left:((border-entry.x)/w*100)+"%",top:((vertical-entry.y)/h*100)+"%",
+    width:100/w+"%",height:100/h+"%",transformOrigin:(100*cx)+"% "+(100*cy)+"%",
+    transform:"rotate("+(-(entry.rotation||0))+"deg)"
+  });
+}
+
+function applyTear(el,entry,index) {
+  const tear = getTear(entry.shape,entry.tearIndex ?? index);
+  el.classList.toggle("has-tear",!!tear);
+  if (!tear) return;
+  if (!el.querySelector(".tear-paper")) {
+    const paper = document.createElement("div");
+    paper.className = "tear-paper";
+    if (entry.frame) paper.style.inset = "-1.2cqw";
+    const ink = document.createElement("div");
+    ink.className = "tear-ink";
+    paper.append(ink);
+    el.prepend(paper);
+    alignInk(el,entry);
+  }
+  el.style.setProperty("--tear",tear.clip);
+  el.style.setProperty("--fiber",tear.backing);
+}
 
 function positionSlot(el, entry) {
   Object.assign(el.style,{ left:entry.x*100+"%", top:entry.y*100+"%", width:entry.width*100+"%",
     height:entry.height*100+"%", zIndex:String(entry.z), transform:"rotate("+entry.rotation+"deg)" });
+  if (el.classList.contains("has-tear")) alignInk(el,entry);
 }
 
 function updateMedia(el,item) {
@@ -778,7 +884,13 @@ function appendPreviewDecor(preview, decor, canvasColor) {
       element.style.fontSize = entry.size*100+"cqw";
       element.style.color = entry.color || getContrastColor(canvasColor);
     }
-    if (entry.type === "paper") element.style.clipPath = tears.torn.clip;
+    if (entry.type === "paper" || entry.type === "reveal") {
+      if (entry.type === "paper") element.style.clipPath = getTear("torn").clip;
+      const ink = document.createElement("div");
+      ink.className = "tear-ink";
+      element.append(ink);
+      alignInk(element,entry);
+    }
     if (entry.type === "line") element.style.color = entry.color || getContrastColor(canvasColor);
     preview.append(element);
   });
@@ -801,7 +913,7 @@ function renderLayoutPreview() {
     const entry = plan.slots[i];
     const el = document.createElement("div");
     el.className = "layout-slot shape-"+entry.shape+(entry.frame ? " frame-"+entry.frame : "");
-    if (tears[entry.shape]) el.style.setProperty("--tear",tears[entry.shape].clip);
+    applyTear(el,entry,i);
     el.dataset.index = i;
     el.tabIndex = 0;
     el.setAttribute("role","button");
@@ -850,7 +962,7 @@ function renderTemplateOptions() {
     for (const entry of plan.slots) {
       const tile = document.createElement("i");
       positionSlot(tile,entry);
-      if (tears[entry.shape]) tile.style.clipPath = tears[entry.shape].mini;
+      if (tearShapes.has(entry.shape)) tile.style.clipPath = getTear(entry.shape,0,0).mini;
       if (entry.shape === "circle") tile.style.borderRadius = "50%";
       mini.append(tile);
     }
@@ -945,6 +1057,36 @@ function renderBackgroundControls() {
   });
 }
 
+function renderTearControls() {
+  const {color,photo} = tearPaint();
+  const {tearMode,tearColor,tearWidth} = layoutState;
+  const root = layoutElements.dialog;
+  root.style.setProperty("--paper-color", color);
+  root.style.setProperty("--paper-image", photo ? 'url("'+photo.url+'")' : "none");
+  const swatches = root.querySelectorAll("[data-paper-color]");
+  let custom = tearMode === "color";
+  for (const swatch of swatches) {
+    const match = (custom || tearMode === "natural") && tearColor === swatch.dataset.paperColor;
+    if (match) custom = false;
+    swatch.style.background = swatch.dataset.paperColor;
+    swatch.setAttribute("aria-pressed",match);
+  }
+  byId("tearColor").parentElement.classList.toggle("active",custom);
+  byId("tearColor").value = tearColor;
+  byId("tearPhoto").setAttribute("aria-pressed",tearMode==="photo");
+  byId("tearCanvas").setAttribute("aria-pressed",tearMode==="canvas");
+  byId("tearWidth").value = tearWidth;
+  byId("tearWidthValue").value = tearWidth+"%";
+}
+
+function updateShuffleButton() {
+  const active = !!layoutElements.preview.querySelector(".has-tear");
+  byId("tearActions").hidden = !active || (tool && !["layout","tears","canvas"].includes(tool));
+  byId("shuffleTears").disabled = byId("editTears").disabled = layoutState.busy;
+  if (!active && tool === "tears") showPanel("layout");
+  renderTearControls();
+}
+
 function renderLayoutStudio() {
   const {items,busy,format,paper} = layoutState;
   const ui = layoutElements;
@@ -964,6 +1106,7 @@ function renderLayoutStudio() {
   ui.addMedia.disabled = busy || items.length >= MAX_LAYOUT_ITEMS;
   byId("studioPreview").disabled = busy || !items.length;
   byId("studioDrawer").inert = busy;
+  updateShuffleButton();
   ui.close.disabled = busy;
   document.querySelectorAll("[data-tool]").forEach(el => {
     el.disabled = busy || (!items.length && ["adjust","layers"].includes(el.dataset.tool));
@@ -1001,7 +1144,7 @@ async function addLayoutFiles(fileList, fresh = false) {
   if (loaded.length) {
     if (fresh) {
       undoStack.length = redoStack.length = 0;
-      Object.assign(layoutState,{items:[],background:null,color:"#17141b",format:"portrait",paper:false,template:"grid",category:"all"});
+      Object.assign(layoutState,{...defaultTears,items:[],background:null,color:"#17141b",format:"portrait",paper:false,tearSeed:0,template:"grid",category:"all"});
       showPanel("layout");
     }
     const offset = layoutState.items.length;
@@ -1046,12 +1189,12 @@ function getContrastColor(color) {
   return (red * 299 + green * 587 + blue * 114) / 1000 > 160 ? "#17141b" : "#ffffff";
 }
 
-function addTornPath(ctx, {x,y,width,height}, shape = "torn") {
-  for (const [a,b] of tears[shape].points) ctx.lineTo(x+a*width,y+b*height);
+function addTornPath(ctx, {x,y,width,height}, points = getTear("torn").points) {
+  for (const [a,b] of points) ctx.lineTo(x+a*width,y+b*height);
   ctx.closePath();
 }
 
-function addSlotPath(ctx, rect, shape) {
+function addSlotPath(ctx, rect, shape, outline) {
   ctx.beginPath();
   if (shape === "circle") {
     ctx.ellipse(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, rect.height / 2, 0, 0, Math.PI * 2);
@@ -1064,8 +1207,8 @@ function addSlotPath(ctx, rect, shape) {
     ctx.lineTo(rect.x + rect.width * 0.9, rect.y + rect.height);
     ctx.lineTo(rect.x, rect.y + rect.height);
     ctx.closePath();
-  } else if (tears[shape]) {
-    addTornPath(ctx, rect, shape);
+  } else if (outline) {
+    addTornPath(ctx, rect, outline);
   } else {
     ctx.rect(rect.x, rect.y, rect.width, rect.height);
   }
@@ -1085,7 +1228,18 @@ function drawLayoutCover(ctx, source, rect, item, draw = null) {
   else ctx.drawImage(source, x, y, width, height);
 }
 
-function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
+function paintTear(ctx,width,height) {
+  const {color,photo} = tearPaint();
+  ctx.save();
+  ctx.clip("evenodd");
+  ctx.resetTransform();
+  ctx.fillStyle = color;
+  ctx.fillRect(0,0,width,height);
+  if (photo?.image) drawLayoutCover(ctx,photo.image,{x:0,y:0,width,height},null);
+  ctx.restore();
+}
+
+function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight, index) {
   if (item.hidden || item.opacity === 0) return;
   const width = entry.width * canvasWidth;
   const height = entry.height * canvasHeight;
@@ -1096,17 +1250,23 @@ function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
   ctx.translate(centerX, centerY);
   ctx.globalAlpha = (item.opacity ?? 100)/100;
   ctx.rotate((entry.rotation || 0) * Math.PI / 180);
-  if (entry.frame === "polaroid" || entry.frame === "paper") {
-    const border = canvasWidth * .012;
-    ctx.fillStyle = entry.frame === "paper" ? "#f5f0e8" : "#ffffff";
-    ctx.shadowColor = "rgba(0,0,0,.34)";
+  const tear = getTear(entry.shape,entry.tearIndex ?? index);
+  if (entry.frame || tear) {
+    const border = entry.frame ? canvasWidth * .012 : 0;
+    ctx.fillStyle = !entry.frame ? "#e8e1d6" : entry.frame === "paper" ? "#f5f0e8" : "#ffffff";
+    ctx.shadowColor = entry.frame ? "rgba(0,0,0,.34)" : "transparent";
     ctx.shadowBlur = Math.max(12, width * 0.06);
     ctx.shadowOffsetY = Math.max(5, height * 0.025);
     const bottomBorder = entry.frame === "polaroid" ? border * 3.2 : border;
-    addSlotPath(ctx, { x: rect.x - border, y: rect.y - border, width: rect.width + 2*border, height: rect.height + border + bottomBorder },entry.shape);
-    ctx.fill();
+    addSlotPath(ctx, { x: rect.x - border, y: rect.y - border, width: rect.width + 2*border, height: rect.height + border + bottomBorder },entry.shape,tear?.fiber);
+    if (tear) {
+      ctx.moveTo(rect.x+tear.points[0][0]*width,rect.y+tear.points[0][1]*height);
+      addTornPath(ctx,rect,tear.points);
+    }
+    if (tear) paintTear(ctx,canvasWidth,canvasHeight);
+    else ctx.fill();
   }
-  addSlotPath(ctx, rect, entry.shape);
+  addSlotPath(ctx, rect, entry.shape,tear?.points);
   ctx.shadowColor = "transparent";
   ctx.clip();
   if (source.kind === "sample") {
@@ -1135,13 +1295,11 @@ function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
     } else if (entry.type === "line") {
       ctx.fillStyle = entry.color || getContrastColor(color);
       ctx.fillRect(-width / 2, -height / 2, width, Math.max(2, height));
-    } else if (entry.type === "paper") {
-      ctx.fillStyle = "#f4efe6";
-      ctx.shadowColor = "rgba(0,0,0,.22)";
-      ctx.shadowBlur = canvasWidth * 0.025;
+    } else if (entry.type === "paper" || entry.type === "reveal") {
       ctx.beginPath();
-      addTornPath(ctx, { x: -width / 2, y: -height / 2, width, height });
-      ctx.fill();
+      if (entry.type === "paper") addTornPath(ctx, { x: -width / 2, y: -height / 2, width, height });
+      else ctx.rect(-width/2,-height/2,width,height);
+      paintTear(ctx,canvasWidth,canvasHeight);
     } else if (entry.type === "tape") {
       ctx.fillStyle = "rgba(239,216,154,.86)";
       ctx.fillRect(-width / 2, -height / 2, width, height);
@@ -1177,7 +1335,7 @@ function drawLayoutCanvas(canvas, sources) {
   layers.sort((a,b) => (a.entry.z || 1) - (b.entry.z || 1));
   for (const {entry,index} of layers) {
     if (index === undefined) drawCanvasDecor(ctx,[entry],canvas.width,canvas.height,canvasColor);
-    else if (sources[index]) drawLayoutSlot(ctx,sources[index],entry,layoutState.items[index],canvas.width,canvas.height);
+    else if (sources[index]) drawLayoutSlot(ctx,sources[index],entry,layoutState.items[index],canvas.width,canvas.height,index);
   }
 }
 
@@ -1454,6 +1612,7 @@ async function saveDraftNow() {
     const draft = snapshot();
     draft.items = draft.items.map(({image,url,...values}) => values);
     draft.background = draft.background?.file;
+    draft.tearPhoto = draft.tearPhoto?.file;
     const transaction = db.transaction("draft","readwrite");
     const store = transaction.objectStore("draft");
     if (draft.items.length) store.put(draft,"last");
@@ -1496,7 +1655,7 @@ byId("clearStudio").onclick = async () => {
       transaction.onerror = transaction.onabort = reject;
     });
     undoStack.length = redoStack.length = 0;
-    Object.assign(layoutState,{items:[],background:null,selectedIndex:0});
+    Object.assign(layoutState,{...defaultTears,items:[],background:null,selectedIndex:0});
     collectMedia();
     releaseLayoutResult();
     byId("resumeStudio").hidden = true;
@@ -1517,7 +1676,8 @@ byId("resumeStudio").onclick = async () => {
       if (!draft?.items.length) throw Error();
       for (const values of draft.items) loaded.push({...await decodeLayoutFile(values.file),...values});
       const background = draft.background ? await decodeLayoutBackground(draft.background) : null;
-      Object.assign(layoutState,draft,{items:loaded,background});
+      const tearPhoto = draft.tearPhoto ? await decodeLayoutBackground(draft.tearPhoto) : null;
+      Object.assign(layoutState,defaultTears,draft,{items:loaded,background,tearPhoto});
       collectMedia();
     } catch {
       loaded.forEach(item => URL.revokeObjectURL(item.url));
@@ -1553,6 +1713,66 @@ for (const button of document.querySelectorAll("[data-tool]")) {
   button.onclick = () => showPanel(tool === button.dataset.tool ? null : button.dataset.tool);
 }
 byId("cropMode").onclick = () => { cropping = !cropping; renderCropEditor(); };
+function refreshTears() {
+  const plan = getLayoutPlan(layoutState.template,layoutState.items.length);
+  ui.preview.querySelectorAll(".layout-slot").forEach((el,i) => applyTear(el,plan.slots[i],i));
+  ui.preview.querySelectorAll(".layout-decor.paper").forEach(el => { el.style.clipPath = getTear("torn").clip; });
+  const reveal = plan.decor.filter(entry => entry.type === "reveal");
+  const current = ui.preview.querySelector(".layout-decor.reveal");
+  if (!reveal.length) current?.remove();
+  else if (!current) appendPreviewDecor(ui.preview,reveal,layoutState.color);
+  renderTearControls();
+}
+function changeTears(values) {
+  if (layoutState.busy || previewOnly) return;
+  const before = snapshot();
+  Object.assign(layoutState,values);
+  refreshTears();
+  commit(before);
+}
+byId("shuffleTears").onclick = () => changeTears({
+  tearSeed: crypto.getRandomValues(new Uint32Array(1))[0]
+});
+let previousTool;
+byId("editTears").onclick = () => {
+  if (tool !== "tears") previousTool = tool;
+  showPanel(tool === "tears" ? previousTool : "tears");
+};
+byId("finishTears").onclick = () => showPanel(previousTool);
+byId("resetTears").onclick = () => changeTears(defaultTears);
+for (const el of ui.dialog.querySelectorAll("[data-paper-color]")) {
+  el.onclick = () => changeTears({tearMode:"color",tearColor:el.dataset.paperColor,tearPhoto:null});
+}
+byId("tearCanvas").onclick = () => changeTears({tearMode:"canvas",tearPhoto:null});
+byId("tearPhoto").onclick = () => byId("tearFile").click();
+byId("tearFile").onchange = async e => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file || layoutState.busy) return;
+  const before = snapshot();
+  layoutState.busy = true;
+  renderLayoutStudio();
+  try {
+    const photo = await decodeLayoutBackground(file);
+    Object.assign(layoutState,{tearMode:"photo",tearPhoto:photo,tearWidth:Math.max(48,layoutState.tearWidth)});
+    commit(before);
+  } catch (error) { showLayoutToast(error.message); }
+  finally { layoutState.busy = false; renderLayoutStudio(); }
+};
+for (const input of [byId("tearWidth"),byId("tearColor")]) {
+  let before;
+  input.oninput = () => {
+    if (layoutState.busy) return;
+    before ||= snapshot();
+    if (input.type === "range") layoutState.tearWidth = Number(input.value);
+    else Object.assign(layoutState,{tearMode:"color",tearColor:input.value,tearPhoto:null});
+    refreshTears();
+  };
+  input.onchange = input.onblur = () => {
+    if (before) commit(before);
+    before = null;
+  };
+}
 byId("paperToggle").onclick = () => change(() => { layoutState.paper = !layoutState.paper; });
 attachLayoutGestures(ui.preview);
 showPanel("layout");
@@ -1602,6 +1822,7 @@ ui.backgroundInput.onchange = async e => {
 };
 
 for (const input of ui.dialog.querySelectorAll("input[type=range]")) {
+  if (input.id === "tearWidth") continue;
   let before;
   input.oninput = () => {
     const item = selected();
