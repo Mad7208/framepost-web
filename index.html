@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=16" />
     <title>FramePost</title>
   </head>
   <body>
@@ -58,9 +58,13 @@
             </label>
             <label class="secondary-button choose-button layout-choose-button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><rect x="13" y="3" width="8" height="5" rx="2"></rect><rect x="13" y="10" width="8" height="11" rx="2"></rect><rect x="3" y="13" width="8" height="8" rx="2"></rect></svg>
-              <span>Build a Layout</span>
+              <span>FramePost Studio</span>
               <input id="layoutInputEmpty" type="file" accept="image/*,video/*" multiple />
             </label>
+          </div>
+          <div class="studio-draft">
+            <button id="resumeStudio" type="button" hidden>Resume Studio draft</button>
+            <button id="clearStudio" type="button" aria-label="Delete Studio draft">Delete</button>
           </div>
           <p class="privacy-note"><span class="privacy-dot"></span> Your media never leaves your device</p>
         </section>
@@ -253,36 +257,63 @@
       </div>
     </dialog>
 
-    <dialog id="layoutDialog" class="layout-dialog">
+    <dialog id="layoutDialog" class="layout-dialog" aria-label="FramePost Studio">
       <div class="layout-dialog-shell">
-        <header class="layout-dialog-header">
-          <div>
-            <span class="section-kicker">MIXED MEDIA</span>
-            <h2>Layout Studio</h2>
-          </div>
-          <button class="dialog-close layout-close" id="closeLayoutDialog" type="button" aria-label="Close">×</button>
+        <header class="studio-header">
+          <button id="closeLayoutDialog" type="button" aria-label="Close Studio" title="Close Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+          <h2>Studio</h2>
+          <button id="studioUndo" type="button" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L3 10l6 6M3 10h11a6 6 0 0 1 6 6v3"/></svg></button>
+          <button id="studioRedo" type="button" aria-label="Redo" title="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l6 6-6 6m6-6H10a6 6 0 0 0-6 6v3"/></svg></button>
+          <button id="studioPreview" type="button" aria-label="Full-screen preview" title="Full-screen preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+          <button id="exportLayoutButton" type="button">Export</button>
         </header>
-
-        <div class="layout-preview-wrap">
-          <div class="layout-preview template-grid" id="layoutPreview" aria-label="Mixed media layout preview"></div>
-          <span class="layout-preview-badge" id="layoutPreviewBadge">4:5 · STILL</span>
+        <div class="layout-preview-wrap" id="studioStage">
+          <div class="layout-preview" id="layoutPreview" aria-label="Composition"></div>
+          <button type="button" id="exitPreview" hidden>Done</button>
+          <button type="button" id="emptyStudio" hidden>Add photos, GIFs or videos</button>
+          <div class="studio-toast" role="status" id="studioToast"></div>
         </div>
-        <p class="layout-gesture-hint" id="layoutGestureHint" hidden><span aria-hidden="true">✦</span> Drag a photo to move it · pinch with two fingers to resize</p>
-
-        <section class="layout-panel">
-          <div class="section-heading compact">
-            <div><span class="section-kicker">TEMPLATE</span><h3>Choose a layout</h3></div>
-            <span class="pixel-size" id="layoutTemplateCount">36 styles</span>
-          </div>
+        <div class="studio-status">
+          <span id="layoutPreviewBadge"></span>
+          <span id="layoutGestureHint"></span>
+          <span id="layoutMediaCount"></span>
+        </div>
+        <section id="studioDrawer" aria-label="Studio controls">
+          <button id="collapseDrawer" type="button" aria-label="Collapse controls"><span></span></button>
+          <section data-panel="layout">
           <div class="layout-category-options" id="layoutCategoryOptions" aria-label="Template categories">
             <button class="layout-category active" type="button" data-layout-category="all">All</button>
+            <button class="layout-category" type="button" data-layout-category="torn">Torn</button>
             <button class="layout-category" type="button" data-layout-category="clean">Clean</button>
             <button class="layout-category" type="button" data-layout-category="editorial">Editorial</button>
             <button class="layout-category" type="button" data-layout-category="collage">Collage</button>
-            <button class="layout-category" type="button" data-layout-category="torn">Torn</button>
           </div>
           <div class="layout-template-options" id="layoutTemplateOptions" role="radiogroup" aria-label="Layout template"></div>
-
+          </section>
+          <section data-panel="adjust" hidden>
+            <div id="layoutCropEditor" hidden>
+              <div class="studio-row"><strong id="layoutSelectedLabel"></strong>
+                <button type="button" id="cropMode">Crop</button>
+                <button type="button" id="resetLayoutCrop">Reset</button>
+              </div>
+            <label class="studio-range">Size<input id="layoutZoomRange" type="range" min="100" max="300" value="100" /><output id="layoutZoomValue">100%</output></label>
+            <label class="studio-range">Horizontal<input id="layoutXRange" type="range" min="-100" max="100" value="0" /><output id="layoutXValue">0%</output></label>
+            <label class="studio-range">Vertical<input id="layoutYRange" type="range" min="-100" max="100" value="0" /><output id="layoutYValue">0%</output></label>
+            </div>
+          </section>
+          <section data-panel="layers" hidden>
+            <div class="layout-media-tray" id="layoutMediaTray" aria-label="Select layer"></div>
+            <div class="studio-row layer-actions">
+              <button id="moveLayoutLeft" type="button">Earlier</button>
+              <button id="moveLayoutRight" type="button">Later</button>
+              <button id="lockLayer" type="button">Lock</button>
+              <button id="hideLayer" type="button">Hide</button>
+              <button id="copyLayer" type="button">Copy</button>
+              <button id="removeLayer" type="button">Delete</button>
+            </div>
+            <label class="studio-range">Opacity<input id="layoutOpacityRange" type="range" min="0" max="100" value="100" /><output id="layoutOpacityValue">100%</output></label>
+          </section>
+          <section data-panel="canvas" hidden>
           <div class="layout-settings-row">
             <div>
               <span class="setting-label">Format</span>
@@ -293,7 +324,7 @@
               </div>
             </div>
             <div>
-              <span class="setting-label">Canvas</span>
+              <span class="setting-label">Background</span>
               <div class="layout-background-row">
                 <div class="layout-color-group" id="layoutColorOptions" role="radiogroup" aria-label="Layout background color">
                   <button class="layout-color active" type="button" data-layout-color="#17141b" style="--color:#17141b" aria-label="Charcoal" aria-checked="true"></button>
@@ -304,50 +335,26 @@
                 <button class="layout-background-photo" id="chooseLayoutBackground" type="button" aria-label="Choose a background photo">
                   <span class="layout-background-thumb" id="layoutBackgroundThumb" aria-hidden="true">+</span><span>Photo</span>
                 </button>
+                <button id="clearLayoutBackground" type="button" aria-label="Remove background photo" hidden>×</button>
                 <input id="layoutBackgroundInput" type="file" accept="image/*" hidden />
               </div>
-              <button class="layout-clear-background" id="clearLayoutBackground" type="button" hidden>Remove background photo</button>
             </div>
           </div>
+            <div class="studio-row"><button type="button" id="paperToggle">Paper borders</button><span id="studioDimensions"></span></div>
+          </section>
         </section>
-
-        <section class="layout-media-section">
-          <div class="section-heading compact">
-            <div><span class="section-kicker">MEDIA</span><h3>Tap a tile to edit it</h3></div>
-            <span class="pixel-size" id="layoutMediaCount">0 / 4</span>
-          </div>
-          <div class="layout-media-tray" id="layoutMediaTray"></div>
-          <button class="secondary-button" id="addLayoutMediaButton" type="button">+ Add photos, GIFs or video</button>
-
-          <div class="layout-crop-editor" id="layoutCropEditor" hidden>
-            <div class="layout-crop-heading">
-              <div><span class="section-kicker">FRAME</span><strong id="layoutSelectedLabel">Tile 1</strong></div>
-              <button class="layout-reset-button" id="resetLayoutCrop" type="button">Reset</button>
-            </div>
-            <label class="layout-slider" for="layoutZoomRange"><span>Size</span><output id="layoutZoomValue">100%</output></label>
-            <input id="layoutZoomRange" type="range" min="100" max="300" step="1" value="100" />
-            <label class="layout-slider" for="layoutXRange"><span>Horizontal position</span><output id="layoutXValue">Center</output></label>
-            <input id="layoutXRange" type="range" min="-100" max="100" step="1" value="0" />
-            <label class="layout-slider" for="layoutYRange"><span>Vertical position</span><output id="layoutYValue">Center</output></label>
-            <input id="layoutYRange" type="range" min="-100" max="100" step="1" value="0" />
-            <div class="layout-order-actions">
-              <button class="layout-chip" id="moveLayoutLeft" type="button">Move earlier</button>
-              <button class="layout-chip" id="moveLayoutRight" type="button">Move later</button>
-            </div>
-          </div>
-        </section>
-
+        <nav class="studio-tools" aria-label="Studio tools">
+          <button type="button" id="addLayoutMediaButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add</button>
+          <button type="button" data-tool="layout" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM11 3v18m0-10h10"/></svg>Layout</button>
+          <button type="button" data-tool="adjust" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 17h10m4 0h4M7 4h4v4H7zM13 15h4v4h-4z"/></svg>Adjust</button>
+          <button type="button" data-tool="layers" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Layers</button>
+          <button type="button" data-tool="canvas" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM3 17l6-6 5 5 3-3 4 4M16 7h1v1h-1z"/></svg>Canvas</button>
+        </nav>
         <div class="layout-export-progress" id="layoutExportProgress" hidden role="status" aria-live="polite">
           <div><strong id="layoutExportLabel">Rendering layout…</strong><span id="layoutExportPercent">0%</span></div>
           <progress id="layoutExportBar" max="1" value="0"></progress>
           <button class="text-button" id="cancelLayoutExport" type="button">Cancel export</button>
         </div>
-
-        <button class="primary-button layout-export-button" id="exportLayoutButton" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
-          <span>Export Layout</span>
-        </button>
-        <p class="layout-note">Photos export as a full-resolution JPG. Layouts with GIFs or video export as a smooth 6-second MP4 without audio.</p>
       </div>
     </dialog>
 
@@ -367,6 +374,6 @@
     </dialog>
 
     <script src="app.js" defer></script>
-    <script src="layout-studio.js" type="module"></script>
+    <script src="layout-studio.js?v=16" type="module"></script>
   </body>
 </html>

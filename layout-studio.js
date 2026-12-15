@@ -7,8 +7,11 @@ const LAYOUT_FORMATS = {
 };
 const LAYOUT_DURATION = 6;
 const LAYOUT_FRAME_RATE = 30;
-const MAX_LAYOUT_ITEMS = 4;
+const MAX_LAYOUT_ITEMS = 8;
+const TEMPLATE_LIMIT = 6;
+const byId = id => document.getElementById(id);
 const LAYOUT_TEMPLATES = [
+  { id: "free", name: "Freeform", category: "clean" },
   { id: "grid", name: "Grid", category: "clean" },
   { id: "split", name: "Split", category: "clean" },
   { id: "stack", name: "Stack", category: "clean" },
@@ -33,6 +36,9 @@ const LAYOUT_TEMPLATES = [
   { id: "polaroid", name: "Polaroids", category: "collage" },
   { id: "scrapbook", name: "Scrapbook", category: "collage" },
   { id: "diagonal", name: "Diagonal", category: "collage" },
+  { id: "split-print", name: "Split Print", category: "torn" },
+  { id: "backstage", name: "Backstage", category: "torn" },
+  { id: "flash-strip", name: "Flash Strip", category: "torn" },
   { id: "torn-paper", name: "Torn Paper", category: "torn" },
   { id: "torn-duo", name: "Torn Duo", category: "torn" },
   { id: "torn-stack", name: "Torn Stack", category: "torn" },
@@ -54,6 +60,7 @@ const layoutState = {
   format: "portrait",
   color: "#17141b",
   background: null,
+  paper: false,
   selectedIndex: -1,
   busy: false,
   cancel: false,
@@ -71,7 +78,6 @@ const layoutElements = {
   previewBadge: document.querySelector("#layoutPreviewBadge"),
   gestureHint: document.querySelector("#layoutGestureHint"),
   templateOptions: document.querySelector("#layoutTemplateOptions"),
-  templateCount: document.querySelector("#layoutTemplateCount"),
   categoryOptions: document.querySelector("#layoutCategoryOptions"),
   formatOptions: document.querySelector("#layoutFormatOptions"),
   colorOptions: document.querySelector("#layoutColorOptions"),
@@ -106,7 +112,7 @@ const layoutElements = {
   resultVideo: document.querySelector("#layoutResultVideo"),
   shareResult: document.querySelector("#shareLayoutButton"),
   downloadResult: document.querySelector("#downloadLayoutButton"),
-  toast: document.querySelector("#toast")
+  toast: document.querySelector("#studioToast")
 };
 
 let layoutMediabunnyPromise = null;
@@ -124,6 +130,7 @@ function getLayoutGifDecoder() {
 }
 
 function showLayoutToast(message, duration = 3000) {
+  layoutElements.toast = byId(layoutElements.dialog.open ? "studioToast" : "toast");
   window.clearTimeout(layoutToastTimer);
   layoutElements.toast.textContent = message;
   layoutElements.toast.classList.add("visible");
@@ -166,7 +173,7 @@ async function decodeLayoutFile(file) {
       probe.load();
       await waitForMedia(probe, "loadedmetadata");
       if (!Number.isFinite(probe.duration) || probe.duration <= 0) throw new Error("This video has an unreadable duration.");
-      return { kind: "video", file, url, duration: probe.duration, zoom: 1, positionX: 0, positionY: 0 };
+      return { kind: "video", file, url, duration: probe.duration, aspect: probe.videoWidth / probe.videoHeight, zoom: 1, positionX: 0, positionY: 0 };
     }
     if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "")) {
       throw new Error("Choose a photo, GIF or video.");
@@ -200,13 +207,12 @@ async function decodeLayoutBackground(file) {
 }
 
 function clearLayoutBackground(render = true) {
-  if (layoutState.background?.url) URL.revokeObjectURL(layoutState.background.url);
   layoutState.background = null;
   if (render) renderLayoutStudio();
 }
 
 function layoutHasMotion() {
-  return layoutState.items.some((item) => item.kind === "video" || item.kind === "gif");
+  return layoutState.items.some(item => !item.hidden && item.kind !== "image");
 }
 
 function createPreviewMedia(item) {
@@ -257,7 +263,7 @@ function gridSlots(count, outer = 0.04, gap = 0.018) {
   return Array.from({ length: count }, (_, index) => slot(outer + (index % 2) * (width + gap), outer + Math.floor(index / 2) * (height + gap), width, height));
 }
 
-function getLayoutPlan(template, count) {
+function baseLayoutPlan(template, count) {
   const safeCount = Math.max(1, Math.min(MAX_LAYOUT_ITEMS, count));
   let slots = [];
   let decor = [];
@@ -355,6 +361,31 @@ function getLayoutPlan(template, count) {
       decor = slots.slice(0, safeCount).map((entry, index) => ({ type: "tape", x: entry.x + entry.width * 0.28, y: entry.y - 0.015, width: entry.width * 0.42, height: 0.045, rotation: index % 2 ? 5 : -4, z: 7 }));
       break;
     case "diagonal": slots = equalColumns(safeCount, 0.035, -0.015).map((entry, index) => ({ ...entry, shape: "diagonal", rotation: index % 2 ? 1 : -1 })); break;
+    case "split-print":
+      // The opening between these two prints shows the background, or layer three.
+      slots = [
+        slot(.03,.035,.94,.48,{shape:"rip-bottom",z:4}),
+        slot(.03,.47,.94,.495,{shape:"rip-top",z:4}),
+        slot(0,0,1,1,{z:2}),
+        slot(.55,.66,.4,.26,{shape:"torn",rotation:5,z:5})
+      ];
+      break;
+    case "backstage":
+      slots = [
+        slot(-.025,-.06,.99,.56,{rotation:-5,shape:"torn"}),
+        slot(.055,.46,.97,.595,{rotation:6,shape:"torn",z:3}),
+        slot(.06,.35,.42,.29,{rotation:-9,shape:"torn",z:4}),
+        slot(.64,.16,.32,.23,{rotation:8,z:5})
+      ];
+      break;
+    case "flash-strip":
+      slots = [
+        slot(0,0,1,1),
+        slot(.028,.068,.944,.29,{shape:"rip-bottom",z:3}),
+        slot(-.04,.685,1.08,.34,{shape:"rip-top",rotation:-3,z:4}),
+        slot(.63,.4,.32,.24,{rotation:6,shape:"torn",z:5})
+      ];
+      break;
     case "torn-paper":
       slots = [slot(0.06, 0.07, 0.88, 0.84, { shape: "torn" }), slot(0.54, 0.52, 0.4, 0.38, { shape: "torn", rotation: 3, z: 4 }), slot(0.06, 0.65, 0.38, 0.28, { shape: "torn", rotation: -3, z: 5 }), slot(0.65, 0.08, 0.28, 0.28, { shape: "torn", rotation: 4, z: 5 })];
       decor = [{ type: "paper", x: 0.03, y: 0.04, width: 0.94, height: 0.9, rotation: -1, z: 1 }];
@@ -439,113 +470,295 @@ function getLayoutPlan(template, count) {
   return { slots: slots.slice(0, safeCount), decor, canvasColor };
 }
 
-function mediaTransformStyle(item) {
-  const zoom = item?.zoom || 1;
-  const x = item?.positionX || 0;
-  const y = item?.positionY || 0;
-  const translateX = -x * Math.max(0.08, zoom - 1) * 0.34;
-  const translateY = -y * Math.max(0.08, zoom - 1) * 0.34;
-  return {
-    objectPosition: `${50 + x / 2}% ${50 + y / 2}%`,
-    transform: `translate(${translateX}%, ${translateY}%) scale(${zoom})`
-  };
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const selected = () => layoutState.items[layoutState.selectedIndex];
+const isFree = () => layoutState.template === "free";
+let tool = "layout";
+let cropping = false;
+let previewOnly = false;
+const undoStack = [];
+const redoStack = [];
+const mediaUrls = new Set();
+
+// Share media across snapshots. One drag or slider adjustment creates one history entry.
+function snapshot() {
+  const { template, format, color, background, paper, selectedIndex, items } = layoutState;
+  return { template, format, color, background, paper, selectedIndex, items: items.map(item => ({ ...item })) };
 }
 
-function clampLayoutValue(value, minimum, maximum) {
-  return Math.min(maximum, Math.max(minimum, value));
+function collectMedia() {
+  const used = new Set();
+  for (const state of [layoutState, ...undoStack, ...redoStack]) {
+    for (const media of [...state.items, state.background]) if (media) used.add(media.url);
+  }
+  for (const url of mediaUrls) if (!used.has(url)) URL.revokeObjectURL(url);
+  mediaUrls.clear();
+  used.forEach(url => mediaUrls.add(url));
+}
+
+function historyButtons() {
+  byId("studioUndo").disabled = layoutState.busy || !undoStack.length;
+  byId("studioRedo").disabled = layoutState.busy || !redoStack.length;
+}
+
+function commit(before) {
+  undoStack.push(before);
+  if (undoStack.length > 24) undoStack.shift();
+  redoStack.length = 0;
+  historyButtons();
+  collectMedia();
+  saveDraft();
+}
+
+function change(action) {
+  if (layoutState.busy || previewOnly) return;
+  const before = snapshot();
+  action();
+  commit(before);
+  renderLayoutStudio();
+}
+
+function travel(from, to) {
+  if (!from.length || layoutState.busy || previewOnly) return;
+  to.push(snapshot());
+  Object.assign(layoutState, from.pop());
+  cropping = false;
+  layoutState.category = "all";
+  renderLayoutStudio();
+  saveDraft();
+}
+
+function showPanel(name) {
+  tool = name;
+  byId("studioDrawer").hidden = !tool;
+  document.querySelectorAll("[data-panel]").forEach(el => { el.hidden = el.dataset.panel !== tool; });
+  document.querySelectorAll("[data-tool]").forEach(el => el.setAttribute("aria-expanded", String(el.dataset.tool === tool)));
+  if (tool === "layout") revealActive(layoutElements.templateOptions);
+  if (tool === "layers") revealActive(layoutElements.mediaTray);
+}
+
+function revealActive(row) {
+  const active = row.querySelector(".active, .selected");
+  if (!active || !row.clientWidth) return;
+  const box = active.getBoundingClientRect();
+  const bounds = row.getBoundingClientRect();
+  if (box.left < bounds.left || box.right > bounds.right) row.scrollLeft += box.left - bounds.left - (bounds.width - box.width) / 2;
+}
+
+function setPreviewOnly(value) {
+  previewOnly = value;
+  layoutElements.dialog.classList.toggle("focus-mode", value);
+  byId("exitPreview").hidden = !value;
+  byId(value ? "exitPreview" : "studioPreview").focus({ preventScroll: true });
+}
+
+function gridPlan(count) {
+  const rows = Math.ceil(count / 2);
+  return Array.from({ length: count }, (_, i) => {
+    const columns = i === count - 1 && count % 2 ? 1 : 2;
+    return slot((i % columns) / columns, Math.floor(i / 2) / rows, 1 / columns, 1 / rows);
+  });
+}
+
+function getLayoutPlan(template, count, miniature = false) {
+  count = Math.max(1, count);
+  if (template === "free") {
+    const slots = miniature ? [slot(.09,.07,.64,.54,{rotation:-8}),slot(.31,.37,.6,.55,{rotation:10})]
+      : layoutState.items.map((item, i) => slot(item.cx - item.w / 2, item.cy - item.h / 2, item.w, item.h,
+        { rotation: item.angle, z: i + 2, shape: item.shape || "rect" }));
+    if (layoutState.paper) slots.forEach(s => { s.frame = "paper"; });
+    return { slots, decor: [] };
+  }
+  const plan = baseLayoutPlan(template, Math.min(count, 4));
+  const rows = count - 1;
+  if (count === 1 && ["split-print","backstage"].includes(template)) {
+    plan.slots = [slot(.025,.025,.95,.95,{shape:"torn"})];
+  } else if (template === "grid") plan.slots = gridPlan(count);
+  else if (template === "split") plan.slots = equalColumns(count,0,0);
+  else if (template === "stack") plan.slots = equalRows(count,0,0);
+  else if (["focus","sidebar-left","sidebar-right"].includes(template) && rows) {
+    const left = template === "sidebar-left";
+    const width = template === "focus" ? .65 : .72;
+    plan.slots = [slot(left ? 1-width : 0,0,width,1), ...equalRows(rows,0,0).map(r => ({ ...r,x:left ? 0 : width,width:1-width }))];
+  } else if (["hero-top","hero-bottom"].includes(template) && rows) {
+    const top = template === "hero-top";
+    const strip = equalColumns(rows,0,0).map(r => ({ ...r,y:top ? .64 : 0,height:.36 }));
+    const main = slot(0,top ? 0 : .36,1,.64);
+    plan.slots = top ? [main,...strip] : [...strip,main];
+  } else if (template === "ripped-split") {
+    plan.slots = equalRows(count,0,0).map((r,i) => ({ ...r, y:r.y-.009, height:r.height+.018, x:-.012,width:1.024,shape:"torn",z:2+i }));
+  } else if (count === 2 && ["ripped-trio","rough-triptych"].includes(template)) {
+    plan.slots = (template === "ripped-trio" ? equalRows : equalColumns)(2,0,-.01).map(r => ({ ...r, shape:"torn" }));
+  }
+  // Extend fixed four-slot designs by dividing their largest remaining frames.
+  while (plan.slots.length < count) {
+    const candidates = template === "split-print" ? plan.slots.filter(s => s.z > 2) : plan.slots;
+    const largest = candidates.reduce((a,b) => a.width*a.height >= b.width*b.height ? a : b);
+    const key = largest.width > largest.height ? "width" : "height";
+    const axis = key === "width" ? "x" : "y";
+    largest[key] /= 2;
+    plan.slots.push({ ...largest, [axis]: largest[axis] + largest[key] });
+  }
+  if (layoutState.paper) {
+    plan.slots.forEach(s => { s.frame ||= "paper"; });
+  } else {
+    plan.decor = plan.decor.filter(d => d.type !== "paper");
+    plan.slots.forEach(s => { delete s.frame; });
+  }
+  return plan;
+}
+
+function enterFreeform() {
+  const plan = getLayoutPlan(layoutState.template, Math.min(6, layoutState.items.length));
+  const active = selected();
+  layoutState.items.forEach((item,i) => {
+    const s = plan.slots[i];
+    Object.assign(item, { cx:s.x+s.width/2, cy:s.y+s.height/2, w:s.width, h:s.height, angle:s.rotation, shape:s.shape });
+  });
+  // Template positions can stack out of file order. Preserve their visual order.
+  layoutState.items = layoutState.items.map((item,i) => ({item,z:plan.slots[i].z}))
+    .sort((a,b) => a.z-b.z).map(layer => layer.item);
+  layoutState.selectedIndex = layoutState.items.indexOf(active);
+  layoutState.template = "free";
+}
+
+// Shared outlines keep the tear still during gestures and across every video frame.
+function tornOutline(shape) {
+  let seed = {torn:73, "rip-top":117, "rip-bottom":231}[shape];
+  const random = () => ((seed = (Math.imul(seed,1664525)+1013904223) >>> 0)/4294967296)-.5;
+  const points = [];
+  for (let edge = 0; edge < 4; edge++) {
+    const ripped = (shape === "rip-top" && edge === 0) || (shape === "rip-bottom" && edge === 2);
+    const samples = ripped ? 600 : shape === "torn" ? 240 : 1;
+    if (shape === "rip-bottom" && edge === 3) continue;
+    let drift = 0;
+    for (let i=0; i<samples; i++) {
+      const t = i/samples;
+      drift = drift*.91 + random()*.003;
+      let depth = .01 + drift + random()*.006;
+      if (ripped) {
+        const x = edge === 0 ? t : 1-t;
+        const slope = Math.tanh((x-.47)*7)*.056 + .014*Math.sin(11*x);
+        depth = .115 + (edge === 0 ? -slope : slope) + drift*2 + random()*.012;
+      }
+      const d = samples === 1 ? 0 : Math.max(.001,depth);
+      points.push([[t,d],[1-d,t],[1-t,1-d],[d,1-t]][edge]);
+    }
+    if (ripped) points.push(edge === 0 ? [1,points.at(-1)[1]] : [0,points.at(-1)[1]]);
+  }
+  return points;
+}
+const tears = Object.fromEntries(["torn","rip-top","rip-bottom"].map(shape => {
+  const points = tornOutline(shape);
+  const polygon = list => "polygon(" + list.map(([x,y]) => (x*100).toFixed(2)+"% "+(y*100).toFixed(2)+"%").join(",") + ")";
+  return [shape,{points,clip:polygon(points),mini:polygon(points.filter((_,i)=> i%20===0 || i<3 || i>points.length-5))}];
+}));
+
+function positionSlot(el, entry) {
+  Object.assign(el.style,{ left:entry.x*100+"%", top:entry.y*100+"%", width:entry.width*100+"%",
+    height:entry.height*100+"%", zIndex:String(entry.z), transform:"rotate("+entry.rotation+"deg)" });
+}
+
+function updateMedia(el,item) {
+  const media = el.querySelector("img,video");
+  const anchor = (50+item.positionX/2)+"% "+(50+item.positionY/2)+"%";
+  media.style.objectPosition = anchor;
+  media.style.transformOrigin = anchor;
+  media.style.transform = "scale("+item.zoom+")";
+  el.style.opacity = (item.opacity ?? 100)/100;
+  el.hidden = !!item.hidden;
 }
 
 function setLayoutSelection(index) {
+  if (index !== layoutState.selectedIndex) cropping = false;
   layoutState.selectedIndex = index;
-  layoutElements.preview.querySelectorAll(".layout-slot").forEach((slotElement, slotIndex) => slotElement.classList.toggle("selected", slotIndex === index));
-  layoutElements.mediaTray.querySelectorAll(".layout-media-thumb").forEach((thumb, thumbIndex) => thumb.classList.toggle("selected", thumbIndex === index));
+  for (const row of [layoutElements.preview, layoutElements.mediaTray]) {
+    row.querySelectorAll("[data-index]").forEach(el => el.classList.toggle("selected",Number(el.dataset.index) === index));
+  }
   renderCropEditor();
+  if (tool === "layers") revealActive(layoutElements.mediaTray);
 }
 
-function applyLayoutGesturePreview(slotElement, item) {
-  const media = Array.from(slotElement.children).find((child) => child.matches("img,video"));
-  if (!media) return;
-  const mediaStyle = mediaTransformStyle(item);
-  media.style.objectPosition = mediaStyle.objectPosition;
-  media.style.transform = mediaStyle.transform;
-}
-
-function attachLayoutGestures(slotElement, index) {
+function attachLayoutGestures(preview) {
   const pointers = new Map();
-  let gestureStart = null;
-  let gestureMoved = false;
-  let suppressClickUntil = 0;
-
-  const pointDistance = (first, second) => Math.hypot(second.x - first.x, second.y - first.y);
-  const pointCenter = (first, second = first) => ({ x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 });
-  const beginGesture = () => {
-    const item = layoutState.items[index];
-    const points = Array.from(pointers.values());
-    if (!item || !points.length) return;
-    const center = pointCenter(points[0], points[1]);
-    gestureStart = {
-      mode: points.length > 1 ? "pinch" : "pan",
-      center,
-      distance: points.length > 1 ? Math.max(1, pointDistance(points[0], points[1])) : 1,
-      zoom: item.zoom || 1,
-      positionX: item.positionX || 0,
-      positionY: item.positionY || 0
-    };
-  };
-
-  const updateGesture = (event) => {
-    if (!pointers.has(event.pointerId) || layoutState.busy) return;
-    event.preventDefault();
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const item = layoutState.items[index];
-    const points = Array.from(pointers.values());
-    if (!item || !points.length) return;
-    const nextMode = points.length > 1 ? "pinch" : "pan";
-    if (!gestureStart || gestureStart.mode !== nextMode) beginGesture();
-    if (!gestureStart) return;
-    const rect = slotElement.getBoundingClientRect();
-    const center = pointCenter(points[0], points[1]);
-    const movementScale = 125;
-    item.positionX = clampLayoutValue(gestureStart.positionX - ((center.x - gestureStart.center.x) / Math.max(1, rect.width)) * movementScale, -100, 100);
-    item.positionY = clampLayoutValue(gestureStart.positionY - ((center.y - gestureStart.center.y) / Math.max(1, rect.height)) * movementScale, -100, 100);
-    if (nextMode === "pinch") {
-      item.zoom = clampLayoutValue(gestureStart.zoom * (pointDistance(points[0], points[1]) / gestureStart.distance), 1, 3);
+  let before, start, target, item, moving, moved, lastTap;
+  function measure() {
+    const [a,b=a] = pointers.values();
+    return { x:(a.x+b.x)/2,y:(a.y+b.y)/2, distance:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)), angle:Math.atan2(b.y-a.y,b.x-a.x) };
+  }
+  function begin() {
+    start = { ...measure(), item:{...item}, box:preview.getBoundingClientRect(),
+      slot:getLayoutPlan(layoutState.template,layoutState.items.length).slots[layoutState.selectedIndex] };
+  }
+  preview.addEventListener("pointerdown",e => {
+    if (layoutState.busy || previewOnly || e.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) {
+      target = e.target.closest(".layout-slot");
+      if (!target) return;
+      setLayoutSelection(Number(target.dataset.index));
+      item = selected();
+      if (item.locked) return;
+      moving = isFree() && !cropping;
+      before = snapshot();
+      moved = false;
     }
-    gestureMoved = true;
-    applyLayoutGesturePreview(slotElement, item);
+    e.preventDefault();
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if (e.isTrusted) preview.setPointerCapture?.(e.pointerId);
+    begin();
+  });
+  preview.addEventListener("pointermove", e => {
+    if (!pointers.has(e.pointerId) || layoutState.busy || item !== selected()) return;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const p = measure(), original = start.item, box = start.box;
+    const dx = p.x-start.x, dy = p.y-start.y;
+    if (!moved && pointers.size === 1 && Math.hypot(dx,dy)<2) return;
+    moved = true;
+    const ratio = p.distance/start.distance;
+    if (moving) {
+      const scale = clamp(ratio,.08/Math.min(original.w,original.h),3/Math.max(original.w,original.h));
+      item.w = original.w*scale;
+      item.h = original.h*scale;
+      const snap = x => Math.abs(x-.5)<.012 ? .5 : x;
+      item.cx = snap(clamp(original.cx+dx/box.width,.04-item.w/2,.96+item.w/2));
+      item.cy = snap(clamp(original.cy+dy/box.height,.04-item.h/2,.96+item.h/2));
+      item.angle = ((original.angle+(p.angle-start.angle)*180/Math.PI+540)%360)-180;
+      if (Math.abs(item.angle)<2) item.angle = 0;
+      positionSlot(target, { x:item.cx-item.w/2,y:item.cy-item.h/2,width:item.w,height:item.h,rotation:item.angle,z:layoutState.selectedIndex+2 });
+    } else {
+      const w = start.slot.width*box.width, h = start.slot.height*box.height;
+      const aspect = item.aspect || item.image.naturalWidth/item.image.naturalHeight;
+      const angle = -start.slot.rotation*Math.PI/180;
+      const x = start.x-box.left-(start.slot.x+start.slot.width/2)*box.width;
+      const y = start.y-box.top-(start.slot.y+start.slot.height/2)*box.height;
+      item.zoom = clamp(original.zoom*ratio,1,3);
+      const scale = item.zoom/original.zoom;
+      function pan(base, size, position, delta, focus) {
+        const extra = base*item.zoom-size;
+        if (extra < .01) return 0;
+        return clamp((position*(base*original.zoom-size)*scale + 200*((scale-1)*focus-delta))/extra,-100,100);
+      }
+      const c = Math.cos(angle), s = Math.sin(angle);
+      item.positionX = pan(Math.max(w,h*aspect),w,original.positionX,dx*c-dy*s,x*c-y*s);
+      item.positionY = pan(Math.max(h,w/aspect),h,original.positionY,dy*c+dx*s,x*s+y*c);
+      updateMedia(target,item);
+    }
     renderCropEditor();
-  };
-
-  const finishGesture = (event) => {
-    if (!pointers.has(event.pointerId)) return;
-    pointers.delete(event.pointerId);
-    try {
-      if (slotElement.hasPointerCapture?.(event.pointerId)) slotElement.releasePointerCapture(event.pointerId);
-    } catch {}
-    if (pointers.size) beginGesture();
-    else {
-      gestureStart = null;
-      if (gestureMoved) suppressClickUntil = performance.now() + 400;
-      gestureMoved = false;
+  });
+  function finish(e) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pointers.size) { begin(); return; }
+    if (moved) { commit(before); lastTap = null; }
+    else if (e.type === "pointerup") {
+      if (lastTap?.item === item && performance.now()-lastTap.time < 350) {
+        cropping = isFree() && !cropping;
+        showPanel("adjust");
+        renderCropEditor();
+        lastTap = null;
+      } else lastTap = { item,time:performance.now() };
     }
-  };
-
-  slotElement.addEventListener("pointerdown", (event) => {
-    if (layoutState.busy || !layoutState.items[index]) return;
-    event.preventDefault();
-    setLayoutSelection(index);
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    try { slotElement.setPointerCapture?.(event.pointerId); } catch {}
-    beginGesture();
-  });
-  slotElement.addEventListener("pointermove", updateGesture);
-  slotElement.addEventListener("pointerup", finishGesture);
-  slotElement.addEventListener("pointercancel", finishGesture);
-  slotElement.addEventListener("click", () => {
-    if (layoutState.busy || performance.now() < suppressClickUntil) return;
-    layoutState.selectedIndex = index;
-    renderLayoutStudio();
-  });
+  }
+  for (const type of ["pointerup","pointercancel","lostpointercapture"]) preview.addEventListener(type,finish);
 }
 
 function appendPreviewDecor(preview, decor, canvasColor) {
@@ -562,153 +775,158 @@ function appendPreviewDecor(preview, decor, canvasColor) {
     if (entry.type === "text") {
       element.textContent = entry.text;
       element.style.whiteSpace = "pre-line";
-      element.style.fontSize = `${Math.max(0.55, entry.size * 12)}rem`;
+      element.style.fontSize = entry.size*100+"cqw";
       element.style.color = entry.color || getContrastColor(canvasColor);
     }
+    if (entry.type === "paper") element.style.clipPath = tears.torn.clip;
     if (entry.type === "line") element.style.color = entry.color || getContrastColor(canvasColor);
     preview.append(element);
   });
 }
 
 function renderLayoutPreview() {
-  const preview = layoutElements.preview;
+  const { preview,previewBadge } = layoutElements;
+  const { items, format, color, template, background } = layoutState;
   preview.replaceChildren();
-  preview.className = `layout-preview template-${layoutState.template}${layoutState.format === "square" ? " layout-square" : ""}${layoutState.format === "story" ? " layout-story" : ""}`;
-  const slotCount = Math.max(layoutState.items.length, 1);
-  const plan = getLayoutPlan(layoutState.template, slotCount);
-  const canvasColor = plan.canvasColor || layoutState.color;
-  preview.style.setProperty("--layout-bg", canvasColor);
-  preview.style.backgroundImage = layoutState.background ? `url("${layoutState.background.url}")` : "";
+  const plan = getLayoutPlan(template,items.length);
+  const output = LAYOUT_FORMATS[format];
+  preview.style.setProperty("--ratio",output.width/output.height);
+  preview.style.setProperty("--layout-bg",color);
+  preview.style.backgroundImage = background ? 'url("'+background.url+'")' : "";
   preview.style.backgroundPosition = "center";
   preview.style.backgroundSize = "cover";
-  appendPreviewDecor(preview, plan.decor.filter((entry) => (entry.z || 1) < 2), canvasColor);
-  plan.slots.forEach((entry, index) => {
-    const slotElement = document.createElement("div");
-    slotElement.className = `layout-slot shape-${entry.shape}${entry.frame ? ` frame-${entry.frame}` : ""}${layoutState.selectedIndex === index ? " selected" : ""}`;
-    slotElement.style.left = `${entry.x * 100}%`;
-    slotElement.style.top = `${entry.y * 100}%`;
-    slotElement.style.width = `${entry.width * 100}%`;
-    slotElement.style.height = `${entry.height * 100}%`;
-    slotElement.style.zIndex = String(entry.z || 2);
-    slotElement.style.transform = `rotate(${entry.rotation || 0}deg)`;
-    const item = layoutState.items[index];
-    if (item) {
-      const media = createPreviewMedia(item);
-      const mediaStyle = mediaTransformStyle(item);
-      media.style.objectPosition = mediaStyle.objectPosition;
-      media.style.transform = mediaStyle.transform;
-      slotElement.append(media);
-      const number = document.createElement("span");
-      number.className = "layout-slot-index";
-      number.textContent = String(index + 1);
-      const kind = document.createElement("span");
-      kind.className = "layout-media-kind";
-      kind.textContent = layoutKindLabel(item);
-      slotElement.append(number, kind);
-      slotElement.tabIndex = 0;
-      slotElement.setAttribute("role", "button");
-      slotElement.setAttribute("aria-label", `Edit tile ${index + 1}. Drag to move; pinch to resize.`);
-      attachLayoutGestures(slotElement, index);
-      slotElement.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); slotElement.click(); } });
-    } else {
-      const empty = document.createElement("span");
-      empty.className = "layout-slot-empty";
-      empty.textContent = "+";
-      slotElement.append(empty);
-    }
-    preview.append(slotElement);
+  preview.className = "layout-preview template-"+template;
+  appendPreviewDecor(preview,plan.decor.filter(d => d.z < 2),color);
+  items.forEach((item,i) => {
+    const entry = plan.slots[i];
+    const el = document.createElement("div");
+    el.className = "layout-slot shape-"+entry.shape+(entry.frame ? " frame-"+entry.frame : "");
+    if (tears[entry.shape]) el.style.setProperty("--tear",tears[entry.shape].clip);
+    el.dataset.index = i;
+    el.tabIndex = 0;
+    el.setAttribute("role","button");
+    el.setAttribute("aria-label","Edit layer "+(i+1));
+    el.classList.toggle("selected",layoutState.selectedIndex === i);
+    el.addEventListener("keydown", e => {
+      if ((e.key === "Enter" || e.key === " ") && !layoutState.busy) {
+        e.preventDefault(); setLayoutSelection(i); showPanel("adjust");
+      }
+    });
+    positionSlot(el,entry);
+    const mask = document.createElement("div");
+    mask.className = "layout-mask";
+    mask.append(createPreviewMedia(item));
+    el.append(mask);
+    updateMedia(el,item);
+    preview.append(el);
   });
-  appendPreviewDecor(preview, plan.decor.filter((entry) => (entry.z || 1) >= 2), canvasColor);
-  const format = LAYOUT_FORMATS[layoutState.format];
-  layoutElements.previewBadge.textContent = `${format.label} · ${layoutHasMotion() ? "MOTION" : "STILL"}`;
+  appendPreviewDecor(preview,plan.decor.filter(d => d.z >= 2),color);
+  previewBadge.textContent = output.label+(layoutHasMotion() ? " · MP4" : " · JPG");
+  byId("studioDimensions").textContent = layoutHasMotion() ? "6s · 30 FPS · Silent" : output.width+" × "+output.height;
+  byId("emptyStudio").hidden = !!items.length;
 }
 
 function renderTemplateOptions() {
-  layoutElements.templateOptions.replaceChildren();
-  layoutElements.templateCount.textContent = `${LAYOUT_TEMPLATES.length} styles`;
-  const templates = LAYOUT_TEMPLATES.filter((template) => layoutState.category === "all" || template.category === layoutState.category);
-  templates.forEach((template) => {
+  const row = layoutElements.templateOptions;
+  const oldScroll = row.scrollLeft;
+  row.replaceChildren();
+  layoutElements.categoryOptions.querySelectorAll("button").forEach(el => {
+    const active = el.dataset.layoutCategory === layoutState.category;
+    el.classList.toggle("active",active);
+    el.setAttribute("aria-pressed",active);
+  });
+  for (const template of LAYOUT_TEMPLATES) {
+    if (layoutState.category !== "all" && template.category !== layoutState.category) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `layout-template${layoutState.template === template.id ? " active" : ""}`;
+    button.className = "layout-template";
+    button.classList.toggle("active",template.id === layoutState.template);
     button.dataset.layoutTemplate = template.id;
-    button.setAttribute("role", "radio");
-    button.setAttribute("aria-checked", String(layoutState.template === template.id));
-    const miniature = document.createElement("span");
-    miniature.className = "layout-template-mini";
-    const plan = getLayoutPlan(template.id, 4);
-    miniature.style.background = plan.canvasColor || "rgba(255,255,255,.025)";
-    plan.slots.forEach((entry) => {
+    button.setAttribute("role","radio");
+    button.setAttribute("aria-checked",String(template.id === layoutState.template));
+    const mini = document.createElement("span");
+    mini.className = "layout-template-mini";
+    const plan = getLayoutPlan(template.id,clamp(layoutState.items.length || 4,2,TEMPLATE_LIMIT),true);
+    for (const entry of plan.slots) {
       const tile = document.createElement("i");
-      tile.style.left = `${entry.x * 100}%`;
-      tile.style.top = `${entry.y * 100}%`;
-      tile.style.width = `${entry.width * 100}%`;
-      tile.style.height = `${entry.height * 100}%`;
-      tile.style.transform = `rotate(${entry.rotation || 0}deg)`;
-      tile.style.borderRadius = entry.shape === "circle" ? "50%" : entry.shape === "torn" ? "0" : "2px";
-      miniature.append(tile);
-    });
+      positionSlot(tile,entry);
+      if (tears[entry.shape]) tile.style.clipPath = tears[entry.shape].mini;
+      if (entry.shape === "circle") tile.style.borderRadius = "50%";
+      mini.append(tile);
+    }
     const label = document.createElement("strong");
     label.textContent = template.name;
-    button.append(miniature, label);
-    layoutElements.templateOptions.append(button);
-  });
+    button.append(mini,label);
+    row.append(button);
+  }
+  row.scrollLeft = oldScroll;
+  revealActive(row);
 }
 
 function renderLayoutTray() {
-  layoutElements.mediaTray.replaceChildren();
-  layoutState.items.forEach((item, index) => {
-    const button = document.createElement("div");
-    button.className = `layout-media-thumb${layoutState.selectedIndex === index ? " selected" : ""}`;
-    button.tabIndex = 0;
-    button.setAttribute("role", "button");
-    button.setAttribute("aria-label", `Edit media ${index + 1}`);
-    button.append(createPreviewMedia(item));
-    const kind = document.createElement("span");
-    kind.className = "layout-media-kind";
-    kind.textContent = `${index + 1} · ${layoutKindLabel(item)}`;
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "remove-layout-item";
-    remove.textContent = "×";
-    remove.setAttribute("aria-label", `Remove media ${index + 1}`);
-    remove.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (layoutState.busy) return;
-      URL.revokeObjectURL(item.url);
-      layoutState.items.splice(index, 1);
-      if (!layoutState.items.length) layoutState.selectedIndex = -1;
-      else if (layoutState.selectedIndex >= layoutState.items.length) layoutState.selectedIndex = layoutState.items.length - 1;
-      else if (layoutState.selectedIndex > index) layoutState.selectedIndex -= 1;
-      renderLayoutStudio();
-    });
-    button.append(kind, remove);
-    button.addEventListener("click", () => { if (!layoutState.busy) { layoutState.selectedIndex = index; renderLayoutStudio(); } });
-    button.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); button.click(); } });
-    layoutElements.mediaTray.append(button);
+  const row = layoutElements.mediaTray;
+  row.replaceChildren();
+  layoutState.items.forEach((item,index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "layout-media-thumb";
+    button.dataset.index = index;
+    button.classList.toggle("selected",layoutState.selectedIndex === index);
+    button.setAttribute("aria-label","Select "+layoutKindLabel(item)+" "+(index+1));
+    const media = createPreviewMedia(item);
+    if (item.kind === "video") { media.autoplay = false; media.pause(); }
+    const badge = document.createElement("span");
+    badge.textContent = (index+1)+(item.hidden ? " Off" : item.locked ? " Lock" : "");
+    button.append(media,badge);
+    button.addEventListener("click",() => { if (!layoutState.busy) setLayoutSelection(index); });
+    row.append(button);
   });
-  layoutElements.mediaCount.textContent = `${layoutState.items.length} / ${MAX_LAYOUT_ITEMS}`;
+  layoutElements.mediaCount.textContent = layoutState.items.length+" / "+MAX_LAYOUT_ITEMS;
+  revealActive(row);
 }
 
 function positionLabel(value, negative, positive) {
-  if (Math.abs(value) < 2) return "Center";
-  return `${value < 0 ? negative : positive} ${Math.round(Math.abs(value))}%`;
+  return Math.abs(value)<1 ? "Center" : (value<0 ? negative : positive)+" "+Math.round(Math.abs(value))+"%";
 }
 
 function renderCropEditor() {
-  const item = layoutState.items[layoutState.selectedIndex];
-  layoutElements.cropEditor.hidden = !item;
+  const item = selected();
+  const ui = layoutElements;
+  const placing = isFree() && !cropping;
+  ui.cropEditor.hidden = !item;
+  ui.gestureHint.textContent = !item ? "Add media to begin" : item.locked ? "Layer locked" : item.hidden ? "Layer hidden" :
+    placing ? "Drag · Pinch · Twist" : "Drag to move · Pinch to zoom";
   if (!item) return;
-  layoutElements.selectedLabel.textContent = `Tile ${layoutState.selectedIndex + 1} · ${layoutKindLabel(item)}`;
-  layoutElements.zoomRange.value = String(Math.round((item.zoom || 1) * 100));
-  layoutElements.xRange.value = String(item.positionX || 0);
-  layoutElements.yRange.value = String(item.positionY || 0);
-  layoutElements.zoomValue.value = `${layoutElements.zoomRange.value}%`;
-  layoutElements.xValue.value = positionLabel(item.positionX || 0, "Left", "Right");
-  layoutElements.yValue.value = positionLabel(item.positionY || 0, "Up", "Down");
-  [layoutElements.zoomRange, layoutElements.xRange, layoutElements.yRange, layoutElements.resetCrop].forEach((control) => { control.disabled = layoutState.busy; });
-  layoutElements.moveLeft.disabled = layoutState.busy || layoutState.selectedIndex <= 0;
-  layoutElements.moveRight.disabled = layoutState.busy || layoutState.selectedIndex >= layoutState.items.length - 1;
+  const disabled = layoutState.busy || item.locked;
+  ui.selectedLabel.textContent = "Layer "+(layoutState.selectedIndex+1)+" · "+layoutKindLabel(item);
+  byId("cropMode").hidden = !isFree();
+  byId("cropMode").textContent = cropping ? "Move" : "Crop";
+  const ranges = placing ? [
+    ["Width",8,250,item.w*100,Math.round(item.w*100)+"%"],
+    ["Rotation",-180,180,item.angle,Math.round(item.angle)+"°"],
+    ["Vertical",-100,200,item.cy*100,Math.round(item.cy*100)+"%"]
+  ] : [
+    ["Size",100,300,item.zoom*100,Math.round(item.zoom*100)+"%"],
+    ["Horizontal",-100,100,item.positionX,positionLabel(item.positionX,"Left","Right")],
+    ["Vertical",-100,100,item.positionY,positionLabel(item.positionY,"Up","Down")]
+  ];
+  ranges.push(["Opacity",0,100,item.opacity ?? 100,(item.opacity ?? 100)+"%"]);
+  ["Zoom","X","Y","Opacity"].forEach((key,i) => {
+    const [name,min,max,value,label] = ranges[i];
+    const input = byId("layout"+key+"Range");
+    input.parentElement.firstChild.nodeValue = name;
+    Object.assign(input,{ min,max,value:Math.round(value),disabled:!!disabled });
+    byId("layout"+key+"Value").value = label;
+  });
+  ui.moveLeft.textContent = isFree() ? "Back" : "Earlier";
+  ui.moveRight.textContent = isFree() ? "Forward" : "Later";
+  ui.resetCrop.disabled = !!disabled;
+  ui.moveLeft.disabled = disabled || layoutState.selectedIndex === 0;
+  ui.moveRight.disabled = disabled || layoutState.selectedIndex === layoutState.items.length-1;
+  byId("lockLayer").textContent = item.locked ? "Unlock" : "Lock";
+  byId("hideLayer").textContent = item.hidden ? "Show" : "Hide";
+  byId("removeLayer").disabled = !!disabled;
+  byId("copyLayer").disabled = layoutState.items.length >= MAX_LAYOUT_ITEMS;
 }
 
 function renderBackgroundControls() {
@@ -728,40 +946,88 @@ function renderBackgroundControls() {
 }
 
 function renderLayoutStudio() {
+  const {items,busy,format,paper} = layoutState;
+  const ui = layoutElements;
   renderLayoutPreview();
   renderTemplateOptions();
   renderLayoutTray();
   renderCropEditor();
   renderBackgroundControls();
-  layoutElements.gestureHint.hidden = !layoutState.items.length;
-  layoutElements.exportButton.disabled = layoutState.busy || !layoutState.items.length;
-  layoutElements.addMedia.disabled = layoutState.busy || layoutState.items.length >= MAX_LAYOUT_ITEMS;
+  historyButtons();
+  ui.formatOptions.querySelectorAll("button").forEach(el => {
+    el.classList.toggle("active",el.dataset.layoutFormat === format);
+    el.setAttribute("aria-pressed",el.dataset.layoutFormat === format);
+  });
+  byId("paperToggle").setAttribute("aria-pressed",paper);
+  byId("paperToggle").textContent = paper ? "Paper borders on" : "Paper borders off";
+  ui.exportButton.disabled = busy || !items.some(item => !item.hidden && item.opacity !== 0);
+  ui.addMedia.disabled = busy || items.length >= MAX_LAYOUT_ITEMS;
+  byId("studioPreview").disabled = busy || !items.length;
+  byId("studioDrawer").inert = busy;
+  ui.close.disabled = busy;
+  document.querySelectorAll("[data-tool]").forEach(el => {
+    el.disabled = busy || (!items.length && ["adjust","layers"].includes(el.dataset.tool));
+  });
+  if (!items.length && ["adjust","layers"].includes(tool)) showPanel("layout");
 }
 
-async function addLayoutFiles(fileList) {
-  if (layoutState.busy) return;
-  const files = Array.from(fileList || []);
-  const available = MAX_LAYOUT_ITEMS - layoutState.items.length;
-  if (!files.length) return;
-  if (available <= 0) {
-    showLayoutToast("A layout can hold up to four media tiles.");
+function canAdd(kind,items) {
+  const limit = {video:2,gif:3}[kind] || MAX_LAYOUT_ITEMS;
+  return items.length < MAX_LAYOUT_ITEMS && items.filter(item => item.kind === kind).length < limit;
+}
+
+async function addLayoutFiles(fileList, fresh = false) {
+  if (layoutState.busy || !fileList?.length) return;
+  if (fresh && !byId("resumeStudio").hidden && !window.confirm("Replace the saved Studio draft on this device?")) {
+    layoutElements.inputEmpty.value = "";
     return;
   }
+  const files = Array.from(fileList);
+  const before = snapshot();
+  const loaded = [];
+  const existing = fresh ? [] : layoutState.items;
   layoutState.busy = true;
   renderLayoutStudio();
-  showLayoutToast(`Opening ${Math.min(available, files.length)} item${files.length === 1 ? "" : "s"}…`, 10000);
-  const results = await Promise.allSettled(files.slice(0, available).map(decodeLayoutFile));
-  const loaded = results.filter((result) => result.status === "fulfilled").map((result) => result.value);
-  layoutState.items.push(...loaded);
-  if (layoutState.selectedIndex < 0 && layoutState.items.length) layoutState.selectedIndex = 0;
+  showLayoutToast("Opening media…",10000);
+  let skipped = 0, failed = 0;
+  for (const file of files) {
+    const kind = isVideoFile(file) ? "video" : isGifFile(file) ? "gif" : "image";
+    if (!canAdd(kind,[...existing,...loaded])) { skipped++; continue; }
+    try { loaded.push(await decodeLayoutFile(file)); } catch { failed++; }
+  }
   layoutState.busy = false;
-  layoutElements.inputEmpty.value = "";
-  layoutElements.inputAdd.value = "";
+  layoutElements.inputEmpty.value = layoutElements.inputAdd.value = "";
+  layoutElements.toast.classList.remove("visible");
+  if (loaded.length) {
+    if (fresh) {
+      undoStack.length = redoStack.length = 0;
+      Object.assign(layoutState,{items:[],background:null,color:"#17141b",format:"portrait",paper:false,template:"grid",category:"all"});
+      showPanel("layout");
+    }
+    const offset = layoutState.items.length;
+    layoutState.items.push(...loaded);
+    layoutState.selectedIndex = offset;
+    if (isFree() || layoutState.items.length > TEMPLATE_LIMIT) {
+      if (isFree()) {
+        loaded.forEach((item,i) => Object.assign(item,{cx:.45+i*.03,cy:.45+i*.03,w:.5,h:.45,angle:0}));
+      } else {
+        const positions = gridPlan(layoutState.items.length);
+        layoutState.items.forEach((item,i) => {
+          const s = positions[i];
+          Object.assign(item,{cx:s.x+s.width/2,cy:s.y+s.height/2,w:s.width,h:s.height,angle:0});
+        });
+        layoutState.template = "free";
+      }
+    }
+    cropping = false;
+    if (!fresh) commit(before);
+    else { collectMedia(); saveDraft(); }
+    if (!layoutElements.dialog.open) layoutElements.dialog.showModal();
+    byId("resumeStudio").hidden = false;
+  }
   renderLayoutStudio();
-  if (!layoutElements.dialog.open && loaded.length) layoutElements.dialog.showModal();
-  const failed = results.length - loaded.length;
-  if (failed) showLayoutToast(`${failed} item${failed === 1 ? "" : "s"} couldn’t be opened.`, 5000);
-  else layoutElements.toast.classList.remove("visible");
+  if (failed || skipped) showLayoutToast([failed && failed+" files could not open.",skipped && skipped+" skipped. Up to 8 layers, 2 videos and 3 GIFs."].filter(Boolean).join(" "),5500);
+  else if (layoutState.items.length > TEMPLATE_LIMIT) showLayoutToast("Using Freeform for more than six layers.");
 }
 
 function getDrawableSize(source) {
@@ -780,15 +1046,8 @@ function getContrastColor(color) {
   return (red * 299 + green * 587 + blue * 114) / 1000 > 160 ? "#17141b" : "#ffffff";
 }
 
-function addTornPath(ctx, rect) {
-  const { x, y, width, height } = rect;
-  const jitter = [0.015, -0.008, 0.012, -0.014, 0.006, -0.01, 0.014, -0.004];
-  const steps = 12;
-  ctx.moveTo(x, y + height * jitter[0]);
-  for (let index = 0; index <= steps; index += 1) ctx.lineTo(x + width * index / steps, y + height * jitter[index % jitter.length]);
-  for (let index = 0; index <= steps; index += 1) ctx.lineTo(x + width + width * jitter[index % jitter.length], y + height * index / steps);
-  for (let index = steps; index >= 0; index -= 1) ctx.lineTo(x + width * index / steps, y + height + height * jitter[(index + 3) % jitter.length]);
-  for (let index = steps; index >= 0; index -= 1) ctx.lineTo(x + width * jitter[(index + 5) % jitter.length], y + height * index / steps);
+function addTornPath(ctx, {x,y,width,height}, shape = "torn") {
+  for (const [a,b] of tears[shape].points) ctx.lineTo(x+a*width,y+b*height);
   ctx.closePath();
 }
 
@@ -797,17 +1056,18 @@ function addSlotPath(ctx, rect, shape) {
   if (shape === "circle") {
     ctx.ellipse(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, rect.height / 2, 0, 0, Math.PI * 2);
   } else if (shape === "arch") {
-    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, [rect.width / 2, rect.width / 2, 14, 14]);
+    const radius = {x:rect.width/2,y:rect.height*.34};
+    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, [radius,radius,0,0]);
   } else if (shape === "diagonal") {
     ctx.moveTo(rect.x + rect.width * 0.1, rect.y);
     ctx.lineTo(rect.x + rect.width, rect.y);
     ctx.lineTo(rect.x + rect.width * 0.9, rect.y + rect.height);
     ctx.lineTo(rect.x, rect.y + rect.height);
     ctx.closePath();
-  } else if (shape === "torn") {
-    addTornPath(ctx, rect);
+  } else if (tears[shape]) {
+    addTornPath(ctx, rect, shape);
   } else {
-    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, Math.max(8, Math.min(rect.width, rect.height) * 0.035));
+    ctx.rect(rect.x, rect.y, rect.width, rect.height);
   }
 }
 
@@ -826,6 +1086,7 @@ function drawLayoutCover(ctx, source, rect, item, draw = null) {
 }
 
 function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
+  if (item.hidden || item.opacity === 0) return;
   const width = entry.width * canvasWidth;
   const height = entry.height * canvasHeight;
   const centerX = (entry.x + entry.width / 2) * canvasWidth;
@@ -833,24 +1094,20 @@ function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight) {
   const rect = { x: -width / 2, y: -height / 2, width, height };
   ctx.save();
   ctx.translate(centerX, centerY);
+  ctx.globalAlpha = (item.opacity ?? 100)/100;
   ctx.rotate((entry.rotation || 0) * Math.PI / 180);
   if (entry.frame === "polaroid" || entry.frame === "paper") {
-    const border = Math.max(5, width * 0.028);
+    const border = canvasWidth * .012;
     ctx.fillStyle = entry.frame === "paper" ? "#f5f0e8" : "#ffffff";
     ctx.shadowColor = "rgba(0,0,0,.34)";
     ctx.shadowBlur = Math.max(12, width * 0.06);
     ctx.shadowOffsetY = Math.max(5, height * 0.025);
     const bottomBorder = entry.frame === "polaroid" ? border * 3.2 : border;
-    ctx.fillRect(rect.x - border, rect.y - border, rect.width + border * 2, rect.height + border + bottomBorder);
+    addSlotPath(ctx, { x: rect.x - border, y: rect.y - border, width: rect.width + 2*border, height: rect.height + border + bottomBorder },entry.shape);
+    ctx.fill();
   }
   addSlotPath(ctx, rect, entry.shape);
-  ctx.fillStyle = "#111111";
-  ctx.shadowColor = "rgba(0,0,0,.22)";
-  ctx.shadowBlur = Math.max(8, width * 0.035);
-  ctx.shadowOffsetY = Math.max(3, height * 0.018);
-  ctx.fill();
   ctx.shadowColor = "transparent";
-  addSlotPath(ctx, rect, entry.shape);
   ctx.clip();
   if (source.kind === "sample") {
     drawLayoutCover(ctx, source.value, rect, item, (target, x, y, drawWidth, drawHeight) => source.value.draw(target, x, y, drawWidth, drawHeight));
@@ -890,6 +1147,7 @@ function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
       ctx.fillRect(-width / 2, -height / 2, width, height);
     } else if (entry.type === "sprocket") {
       ctx.fillStyle = "rgba(255,255,255,.72)";
+      ctx.beginPath();
       ctx.roundRect(-width / 2, -height / 2, width, height, Math.max(2, width * 0.15));
       ctx.fill();
     }
@@ -907,19 +1165,20 @@ function drawLayoutCanvas(canvas, sources) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   const plan = getLayoutPlan(layoutState.template, sources.length);
-  const canvasColor = plan.canvasColor || layoutState.color;
+  const canvasColor = layoutState.color;
   ctx.fillStyle = canvasColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (layoutState.background?.image) {
     drawLayoutCover(ctx, layoutState.background.image, { x: 0, y: 0, width: canvas.width, height: canvas.height }, null);
   }
-  drawCanvasDecor(ctx, plan.decor.filter((entry) => (entry.z || 1) < 2), canvas.width, canvas.height, canvasColor);
-  plan.slots
-    .map((entry, index) => ({ entry, index, source: sources[index] }))
-    .filter(({ source }) => source)
-    .sort((a, b) => (a.entry.z || 2) - (b.entry.z || 2))
-    .forEach(({ entry, index, source }) => drawLayoutSlot(ctx, source, entry, layoutState.items[index], canvas.width, canvas.height));
-  drawCanvasDecor(ctx, plan.decor.filter((entry) => (entry.z || 1) >= 2), canvas.width, canvas.height, canvasColor);
+  // Match the preview's stacking order, including paper between photos.
+  const layers = plan.slots.map((entry,index) => ({entry,index}));
+  for (const entry of plan.decor) layers.push({entry});
+  layers.sort((a,b) => (a.entry.z || 1) - (b.entry.z || 1));
+  for (const {entry,index} of layers) {
+    if (index === undefined) drawCanvasDecor(ctx,[entry],canvas.width,canvas.height,canvasColor);
+    else if (sources[index]) drawLayoutSlot(ctx,sources[index],entry,layoutState.items[index],canvas.width,canvas.height);
+  }
 }
 
 function canvasToJpeg(canvas) {
@@ -987,6 +1246,7 @@ async function prepareVideoResource(item, mediabunny) {
 
 async function prepareMotionResources(mediabunny) {
   return Promise.all(layoutState.items.map(async (item) => {
+    if (item.hidden || item.opacity === 0) return {kind:"image", image:null};
     if (item.kind === "video") return prepareVideoResource(item, mediabunny);
     if (item.kind === "gif") return prepareGifResource(item);
     return { kind: "image", image: item.image };
@@ -1172,106 +1432,239 @@ async function exportLayout() {
   }
 }
 
-layoutElements.inputEmpty.addEventListener("change", (event) => addLayoutFiles(event.target.files));
-layoutElements.inputAdd.addEventListener("change", (event) => addLayoutFiles(event.target.files));
-layoutElements.addMedia.addEventListener("click", () => layoutElements.inputAdd.click());
-layoutElements.close.addEventListener("click", () => { if (!layoutState.busy) layoutElements.dialog.close(); });
+// One local draft. Keep original files in IndexedDB and store only editing values in history.
+let draftTimer;
+let draftDatabase;
+let draftRevision = 0;
+function openDraftDB() {
+  return draftDatabase ||= new Promise((resolve,reject) => {
+    const request = indexedDB.open("framepost-studio",1);
+    request.onupgradeneeded = () => request.result.createObjectStore("draft");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
 
-layoutElements.categoryOptions.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-layout-category]");
+async function saveDraftNow() {
+  const version = ++draftRevision;
+  clearTimeout(draftTimer);
+  try {
+    const db = await openDraftDB();
+    if (version !== draftRevision) return;
+    const draft = snapshot();
+    draft.items = draft.items.map(({image,url,...values}) => values);
+    draft.background = draft.background?.file;
+    const transaction = db.transaction("draft","readwrite");
+    const store = transaction.objectStore("draft");
+    if (draft.items.length) store.put(draft,"last");
+    else store.delete("last");
+    await new Promise((resolve,reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onabort = transaction.onerror = reject;
+    });
+  } catch {
+    showLayoutToast("Couldn’t save this draft on your device. Export before closing.",5000);
+  }
+}
+
+function saveDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraftNow,450);
+}
+
+async function readDraft(keyOnly) {
+  const db = await openDraftDB();
+  const store = db.transaction("draft").objectStore("draft");
+  const request = keyOnly ? store.getKey("last") : store.get("last");
+  return new Promise((resolve,reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+readDraft(true).then(key => { if (key) byId("resumeStudio").hidden = false; }).catch(() => {});
+byId("clearStudio").onclick = async () => {
+  if (layoutState.busy || !window.confirm("Delete the Studio draft and its saved media from this browser? Your original files are safe.")) return;
+  clearTimeout(draftTimer);
+  draftRevision++;
+  layoutState.busy = true;
+  try {
+    const db = await openDraftDB();
+    const transaction = db.transaction("draft","readwrite");
+    transaction.objectStore("draft").delete("last");
+    await new Promise((resolve,reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = transaction.onabort = reject;
+    });
+    undoStack.length = redoStack.length = 0;
+    Object.assign(layoutState,{items:[],background:null,selectedIndex:0});
+    collectMedia();
+    releaseLayoutResult();
+    byId("resumeStudio").hidden = true;
+  } catch {
+    showLayoutToast("Couldn’t delete this draft. Try again.");
+  } finally { layoutState.busy = false; }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && layoutElements.dialog.open) saveDraftNow();
+});
+byId("resumeStudio").onclick = async () => {
+  if (layoutState.busy) return;
+  if (!layoutState.items.length) {
+    const loaded = [];
+    layoutState.busy = true;
+    try {
+      const draft = await readDraft(false);
+      if (!draft?.items.length) throw Error();
+      for (const values of draft.items) loaded.push({...await decodeLayoutFile(values.file),...values});
+      const background = draft.background ? await decodeLayoutBackground(draft.background) : null;
+      Object.assign(layoutState,draft,{items:loaded,background});
+      collectMedia();
+    } catch {
+      loaded.forEach(item => URL.revokeObjectURL(item.url));
+      showLayoutToast("Couldn’t restore this draft. Choose your media again.");
+      return;
+    } finally { layoutState.busy = false; }
+  }
+  layoutElements.dialog.showModal();
+  renderLayoutStudio();
+};
+
+const ui = layoutElements;
+ui.inputEmpty.onchange = e => addLayoutFiles(e.target.files,true);
+ui.inputAdd.onchange = e => addLayoutFiles(e.target.files);
+ui.addMedia.onclick = byId("emptyStudio").onclick = () => ui.inputAdd.click();
+ui.close.onclick = () => { if (!layoutState.busy) ui.dialog.close(); };
+ui.dialog.oncancel = e => {
+  if (layoutState.busy || previewOnly) e.preventDefault();
+  if (previewOnly) setPreviewOnly(false);
+};
+ui.dialog.onclose = () => {
+  saveDraftNow();
+  byId("resumeStudio").hidden = !layoutState.items.length;
+  ui.preview.replaceChildren();
+  ui.mediaTray.replaceChildren();
+};
+byId("studioUndo").onclick = () => travel(undoStack,redoStack);
+byId("studioRedo").onclick = () => travel(redoStack,undoStack);
+byId("studioPreview").onclick = () => setPreviewOnly(true);
+byId("studioStage").onclick = () => { if (previewOnly) setPreviewOnly(false); };
+byId("collapseDrawer").onclick = () => showPanel(null);
+for (const button of document.querySelectorAll("[data-tool]")) {
+  button.onclick = () => showPanel(tool === button.dataset.tool ? null : button.dataset.tool);
+}
+byId("cropMode").onclick = () => { cropping = !cropping; renderCropEditor(); };
+byId("paperToggle").onclick = () => change(() => { layoutState.paper = !layoutState.paper; });
+attachLayoutGestures(ui.preview);
+showPanel("layout");
+
+ui.categoryOptions.onclick = e => {
+  const button = e.target.closest("[data-layout-category]");
   if (!button || layoutState.busy) return;
   layoutState.category = button.dataset.layoutCategory;
-  layoutElements.categoryOptions.querySelectorAll("[data-layout-category]").forEach((option) => option.classList.toggle("active", option === button));
+  ui.templateOptions.scrollLeft = 0;
   renderTemplateOptions();
-});
-
-layoutElements.templateOptions.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-layout-template]");
-  if (!button || layoutState.busy) return;
-  layoutState.template = button.dataset.layoutTemplate;
-  layoutElements.templateOptions.querySelectorAll("[data-layout-template]").forEach((option) => {
-    const active = option === button;
-    option.classList.toggle("active", active);
-    option.setAttribute("aria-checked", String(active));
+};
+ui.templateOptions.onclick = e => {
+  const id = e.target.closest("[data-layout-template]")?.dataset.layoutTemplate;
+  if (!id || layoutState.template === id) return;
+  if (id !== "free" && layoutState.items.length > TEMPLATE_LIMIT) {
+    showLayoutToast("Templates fit up to six layers. Remove layers or keep using Freeform.");
+    return;
+  }
+  change(() => {
+    cropping = false;
+    if (id === "free") enterFreeform();
+    else layoutState.template = id;
   });
-  renderLayoutPreview();
-});
-
-function updateSelectedCrop() {
-  const item = layoutState.items[layoutState.selectedIndex];
-  if (!item || layoutState.busy) return;
-  item.zoom = Number(layoutElements.zoomRange.value) / 100;
-  item.positionX = Number(layoutElements.xRange.value);
-  item.positionY = Number(layoutElements.yRange.value);
-  renderLayoutPreview();
-  renderCropEditor();
-}
-
-layoutElements.zoomRange.addEventListener("input", updateSelectedCrop);
-layoutElements.xRange.addEventListener("input", updateSelectedCrop);
-layoutElements.yRange.addEventListener("input", updateSelectedCrop);
-layoutElements.resetCrop.addEventListener("click", () => {
-  const item = layoutState.items[layoutState.selectedIndex];
-  if (!item || layoutState.busy) return;
-  item.zoom = 1;
-  item.positionX = 0;
-  item.positionY = 0;
-  renderLayoutPreview();
-  renderCropEditor();
-});
-
-function moveSelectedItem(offset) {
-  if (layoutState.busy) return;
-  const target = layoutState.selectedIndex + offset;
-  if (layoutState.selectedIndex < 0 || target < 0 || target >= layoutState.items.length) return;
-  [layoutState.items[layoutState.selectedIndex], layoutState.items[target]] = [layoutState.items[target], layoutState.items[layoutState.selectedIndex]];
-  layoutState.selectedIndex = target;
-  renderLayoutStudio();
-}
-
-layoutElements.moveLeft.addEventListener("click", () => moveSelectedItem(-1));
-layoutElements.moveRight.addEventListener("click", () => moveSelectedItem(1));
-layoutElements.chooseBackground.addEventListener("click", () => { if (!layoutState.busy) layoutElements.backgroundInput.click(); });
-layoutElements.clearBackground.addEventListener("click", () => {
-  if (layoutState.busy) return;
-  clearLayoutBackground();
-  showLayoutToast("Background photo removed.");
-});
-layoutElements.backgroundInput.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  event.target.value = "";
+};
+ui.formatOptions.onclick = e => {
+  const id = e.target.closest("[data-layout-format]")?.dataset.layoutFormat;
+  if (id && id !== layoutState.format) change(() => { layoutState.format = id; });
+};
+ui.colorOptions.onclick = e => {
+  const color = e.target.closest("[data-layout-color]")?.dataset.layoutColor;
+  if (color) change(() => { layoutState.color = color; clearLayoutBackground(false); });
+};
+ui.chooseBackground.onclick = () => ui.backgroundInput.click();
+ui.clearBackground.onclick = () => change(() => clearLayoutBackground(false));
+ui.backgroundInput.onchange = async e => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
   if (!file || layoutState.busy) return;
+  const before = snapshot();
   layoutState.busy = true;
   renderLayoutStudio();
-  showLayoutToast("Opening background photo…", 10000);
   try {
-    const background = await decodeLayoutBackground(file);
-    clearLayoutBackground(false);
-    layoutState.background = background;
-    showLayoutToast("Background photo added.");
-  } catch (error) {
-    showLayoutToast(error?.message || "Couldn’t open that background photo.", 5000);
-  } finally {
-    layoutState.busy = false;
-    renderLayoutStudio();
-  }
-});
+    layoutState.background = await decodeLayoutBackground(file);
+    commit(before);
+  } catch (error) { showLayoutToast(error.message); }
+  finally { layoutState.busy = false; renderLayoutStudio(); }
+};
 
-layoutElements.formatOptions.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-layout-format]");
-  if (!button || layoutState.busy) return;
-  layoutState.format = button.dataset.layoutFormat;
-  layoutElements.formatOptions.querySelectorAll("[data-layout-format]").forEach((option) => option.classList.toggle("active", option === button));
-  renderLayoutPreview();
+for (const input of ui.dialog.querySelectorAll("input[type=range]")) {
+  let before;
+  input.oninput = () => {
+    const item = selected();
+    if (!item || item.locked || layoutState.busy) return;
+    before ||= snapshot();
+    const value = Number(input.value);
+    const el = ui.preview.querySelector(".selected");
+    if (input.id === "layoutOpacityRange") item.opacity = value;
+    else if (isFree() && !cropping) {
+      if (input === ui.zoomRange) { item.h = item.h*value/(100*item.w); item.w = value/100; }
+      if (input === ui.xRange) item.angle = value;
+      if (input === ui.yRange) item.cy = value/100;
+      positionSlot(el,getLayoutPlan("free",layoutState.items.length).slots[layoutState.selectedIndex]);
+    } else {
+      if (input === ui.zoomRange) item.zoom = value/100;
+      if (input === ui.xRange) item.positionX = value;
+      if (input === ui.yRange) item.positionY = value;
+    }
+    updateMedia(el,item);
+    ui.exportButton.disabled = !layoutState.items.some(i => !i.hidden && i.opacity !== 0);
+    renderCropEditor();
+  };
+  input.onchange = input.onblur = () => {
+    if (before) commit(before);
+    before = null;
+  };
+}
+ui.resetCrop.onclick = () => change(() => {
+  const item = selected();
+  if (isFree() && !cropping) {
+    const s = gridPlan(layoutState.items.length)[layoutState.selectedIndex];
+    Object.assign(item,{cx:s.x+s.width/2,cy:s.y+s.height/2,w:s.width,h:s.height,angle:0});
+  } else Object.assign(item,{zoom:1,positionX:0,positionY:0});
 });
-
-layoutElements.colorOptions.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-layout-color]");
-  if (!button || layoutState.busy) return;
-  layoutState.color = button.dataset.layoutColor;
-  clearLayoutBackground(false);
-  renderLayoutStudio();
+function moveLayer(delta) {
+  const index = layoutState.selectedIndex;
+  const next = index + delta;
+  if (!layoutState.items[next]) return;
+  change(() => {
+    const items = layoutState.items;
+    [items[index],items[next]] = [items[next],items[index]];
+    layoutState.selectedIndex = next;
+  });
+}
+ui.moveLeft.onclick = () => moveLayer(-1);
+ui.moveRight.onclick = () => moveLayer(1);
+byId("lockLayer").onclick = () => change(() => { selected().locked = !selected().locked; });
+byId("hideLayer").onclick = () => change(() => { selected().hidden = !selected().hidden; });
+byId("removeLayer").onclick = () => change(() => {
+  layoutState.items.splice(layoutState.selectedIndex,1);
+  layoutState.selectedIndex = Math.min(layoutState.selectedIndex,layoutState.items.length-1);
+  cropping = false;
 });
+byId("copyLayer").onclick = () => {
+  if (!canAdd(selected().kind,layoutState.items)) return showLayoutToast("Up to 8 layers, 2 videos and 3 GIFs.");
+  change(() => {
+    if (!isFree() && layoutState.items.length >= TEMPLATE_LIMIT) enterFreeform();
+    const copy = { ...selected(), locked:false, hidden:false };
+    if (isFree()) { copy.cx = clamp(copy.cx+.05,.1,.9); copy.cy = clamp(copy.cy+.05,.1,.9); }
+    layoutState.items.push(copy);
+    layoutState.selectedIndex = layoutState.items.length-1;
+  });
+};
 
 layoutElements.exportButton.addEventListener("click", exportLayout);
 layoutElements.cancelExport.addEventListener("click", () => { layoutState.cancel = true; });
@@ -1302,9 +1695,9 @@ layoutElements.downloadResult.addEventListener("click", () => {
   showLayoutToast("Saved to your Downloads.");
 });
 
-window.addEventListener("pagehide", () => {
-  layoutState.items.forEach((item) => URL.revokeObjectURL(item.url));
-  if (layoutState.background?.url) URL.revokeObjectURL(layoutState.background.url);
+window.addEventListener("pagehide", event => {
+  if (event.persisted) return;
+  for (const url of mediaUrls) URL.revokeObjectURL(url);
   releaseLayoutResult();
 });
 

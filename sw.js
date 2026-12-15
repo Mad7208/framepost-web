@@ -1,11 +1,11 @@
-const CACHE_NAME = "framepost-v15";
+const CACHE_NAME = "framepost-v16";
 const APP_SHELL = [
   "./",
-  "./?app=framepost-v15",
+  "./?app=framepost-v16",
   "index.html",
-  "styles.css",
+  "styles.css?v=16",
   "app.js",
-  "layout-studio.js",
+  "layout-studio.js?v=16",
   "vendor/mediabunny-1.66.5.mjs",
   "vendor/gifenc-1.0.3.mjs",
   "vendor/omggif-1.0.10.mjs",
@@ -23,7 +23,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("framepost-v") && key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });

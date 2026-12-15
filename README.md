@@ -7,12 +7,13 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 
 - Up to 20 photos at once
 - Video-to-GIF maker with an 8-second trimmer, three motion settings, two output sizes, and looping export
-- Mixed-media Layout Studio with 36 templates across Clean, Editorial, Collage, and Torn/Texture styles
-- Layout tiles can combine photos, animated GIFs, and videos on the same canvas
-- Direct touch framing: drag a tile to reposition its media and pinch with two fingers to resize it
-- Per-tile sliders remain available for precise size, horizontal position, vertical position, reset, and layer order
-- Optional full-canvas background photo behind the torn and mixed-media templates without consuming a media tile
-- Still layouts export as full-resolution JPG; motion layouts export as stable 30 FPS MP4
+- FramePost Studio keeps the canvas visible above Layout, Adjust, Layers, and Canvas controls. Tap the active tool to collapse it or use full-screen preview.
+- Swipe through 39 templates including 15 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
+- In a template, drag and pinch to crop each photo, GIF, or video. In Freeform, drag to move a layer, pinch to resize, and twist to rotate. Double-tap to switch between moving and cropping.
+- Change stacking order, duplicate, hide, lock, remove, and adjust opacity. Undo and redo keep up to 24 edits during the session.
+- Pick a full-canvas background photo without using a layer, or select a solid color. Paper borders are optional.
+- Studio saves one draft with the original media in this browser’s local storage (IndexedDB), subject to available space. Use Resume Studio draft or Delete on the home screen. Clearing browser data removes the draft.
+- Export a JPG or a silent six-second MP4 at 30 fps in 4:5, square, or 9:16.
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
