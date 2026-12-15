@@ -1,4 +1,5 @@
 "use strict";
+import { editCutout, restoreCutout, savedCutout } from "./cutout.js?v=18";
 
 const LAYOUT_FORMATS = {
   portrait: { width: 1080, height: 1350, label: "4:5" },
@@ -13,6 +14,7 @@ const byId = id => document.getElementById(id);
 const LAYOUT_TEMPLATES = [
   { id: "free", name: "Freeform", category: "clean" },
   { id: "grid", name: "Grid", category: "clean" },
+  { id: "spotlight", name: "Spotlight", category: "editorial" },
   { id: "split", name: "Split", category: "clean" },
   { id: "stack", name: "Stack", category: "clean" },
   { id: "focus", name: "Focus", category: "clean" },
@@ -53,7 +55,9 @@ const LAYOUT_TEMPLATES = [
   { id: "filmstrip", name: "Filmstrip", category: "torn" }
 ];
 
-const defaultTears = { tearMode:"natural", tearColor:"#e8e1d6", tearPhoto:null, tearWidth:12 };
+const defaultSeams = {tearStyle:"natural",roughness:50,seams:{}};
+let seamTarget = "all";
+const defaultTears = { ...defaultSeams, tearMode:"natural", tearColor:"#e8e1d6", tearPhoto:null, tearWidth:12 };
 const layoutState = {
   ...defaultTears,
   items: [],
@@ -485,14 +489,14 @@ const mediaUrls = new Set();
 
 // Share media across snapshots. One drag or slider adjustment creates one history entry.
 function snapshot() {
-  const { template, format, color, background, paper, tearSeed, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items } = layoutState;
-  return { template, format, color, background, paper, tearSeed, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items: items.map(item => ({ ...item })) };
+  const { template, format, color, background, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items } = layoutState;
+  return { template, format, color, background, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items: items.map(item => ({ ...item })) };
 }
 
 function collectMedia() {
   const used = new Set();
   for (const state of [layoutState, ...undoStack, ...redoStack]) {
-    for (const media of [...state.items, state.background, state.tearPhoto]) if (media) used.add(media.url);
+    for (const media of [...state.items, ...state.items.map(i=>i.cut), state.background, state.tearPhoto]) if (media) used.add(media.url);
   }
   for (const url of mediaUrls) if (!used.has(url)) URL.revokeObjectURL(url);
   mediaUrls.clear();
@@ -533,6 +537,7 @@ function travel(from, to) {
 
 function showPanel(name) {
   tool = name;
+  if (name !== "seams") seamTarget="all";
   byId("studioDrawer").hidden = !tool;
   document.querySelectorAll("[data-panel]").forEach(el => { el.hidden = el.dataset.panel !== tool; });
   document.querySelectorAll("[data-tool]").forEach(el => el.setAttribute("aria-expanded", String(el.dataset.tool === tool)));
@@ -575,7 +580,13 @@ function getLayoutPlan(template, count, miniature = false) {
   }
   const plan = baseLayoutPlan(template, Math.min(count, 4));
   const rows = count - 1;
-  if (count === 1 && ["split-print","backstage"].includes(template)) {
+  if (template === "spotlight") {
+    plan.slots = [slot(0,0,1,1)];
+    if (count>1) {
+      plan.slots.push(slot(.033,.06,.934,.27,{z:4,frame:"inset"}));
+      if (count>2) plan.slots.push(...equalColumns(count-2,.033,.018).map(r=>({...r,y:.78,height:.18,z:4,frame:"inset"})));
+    }
+  } else if (count === 1 && ["split-print","backstage"].includes(template)) {
     plan.slots = [slot(.025,.025,.95,.95,{shape:"torn"})];
   } else if (template === "grid") plan.slots = gridPlan(count);
   else if (template === "split") plan.slots = equalColumns(count,0,0);
@@ -620,7 +631,7 @@ function getLayoutPlan(template, count, miniature = false) {
     plan.slots.forEach(s => { s.frame ||= "paper"; });
   } else {
     plan.decor = plan.decor.filter(d => d.type !== "paper");
-    plan.slots.forEach(s => { delete s.frame; });
+    plan.slots.forEach(s => { if (s.frame !== "inset") delete s.frame; });
   }
   return plan;
 }
@@ -628,8 +639,10 @@ function getLayoutPlan(template, count, miniature = false) {
 function enterFreeform() {
   const plan = getLayoutPlan(layoutState.template, Math.min(6, layoutState.items.length));
   const active = selected();
+  const seams={...layoutState.seams};
   layoutState.items.forEach((item,i) => {
     const s = plan.slots[i];
+    seams["free/"+i]=seamSettings(i);
     Object.assign(item, { cx:s.x+s.width/2, cy:s.y+s.height/2, w:s.width, h:s.height, angle:s.rotation, shape:s.shape, tearIndex:i });
   });
   // Template positions can stack out of file order. Preserve their visual order.
@@ -637,6 +650,7 @@ function enterFreeform() {
     .sort((a,b) => a.z-b.z).map(layer => layer.item);
   layoutState.selectedIndex = layoutState.items.indexOf(active);
   layoutState.template = "free";
+  layoutState.seams=seams;
 }
 
 // Generate the same torn edge for preview, JPG and every frame of a motion export.
@@ -654,7 +668,7 @@ function noiseSource(seed) {
 
 // Midpoint displacement adds detail at progressively smaller scales without
 // repeating teeth or a sine wave. The endpoints set the overall slope.
-function ripProfile(n, random, slope, roughness) {
+function ripProfile(n, random, slope, roughness, fall=.66) {
   const line = new Float32Array(n+1);
   line[0] = -slope;
   line[n] = slope;
@@ -662,15 +676,29 @@ function ripProfile(n, random, slope, roughness) {
     for (let i=0; i<n; i+=step) {
       line[i+step/2] = (line[i]+line[i+step])/2 + (random()*2-1)*roughness;
     }
-    roughness *= .66;
+    roughness *= fall;
   }
   return line;
 }
 
-function getTear(shape, index = 0, seed = layoutState.tearSeed || 0) {
+const tearStyles = {
+  natural:    {rise:1,     fiber:1,    detail:1,    fall:.66},
+  aggressive: {rise:1.65,  fiber:1.36, detail:1.3,  fall:.69},
+  magazine:   {rise:.62,   fiber:.62,  detail:.35,  fall:.55},
+  distressed: {rise:1.05,  fiber:1.6,  detail:1.85, fall:.72},
+  hand:       {rise:1.8,   fiber:.92,  detail:.72,  fall:.54}
+};
+function seamSettings(index) {
+  const local=layoutState.seams[layoutState.template+"/"+index];
+  return {seed:layoutState.tearSeed || 0, style:layoutState.tearStyle, rough:layoutState.roughness, ...local};
+}
+function getTear(shape, index = 0, sampleSeed) {
   if (!tearShapes.has(shape)) return null;
+  const {seed,style,rough}=sampleSeed===undefined ? seamSettings(index) : {seed:sampleSeed,style:"natural",rough:50};
+  const preset=tearStyles[style];
+  const intensity=.15+rough*.017;
   const spread = layoutState.tearWidth / 12;
-  const key = [shape,index,seed,spread].join("/");
+  const key = [shape,index,seed,spread,style,rough].join("/");
   if (outlineCache.has(key)) return outlineCache.get(key);
   const points = [], fiber = [], mini = [];
   const random = noiseSource(seed ^ Math.imul(index+19,0x9e3779b1));
@@ -678,13 +706,25 @@ function getTear(shape, index = 0, seed = layoutState.tearSeed || 0) {
   const pathRandom = pair ? noiseSource(seed ^ 0x1a364bd) : random;
   const seam = shape === "seam";
   const tilt = (pathRandom()>.5 ? 1 : -1)*(.023+.04*pathRandom());
-  const ridge = ripProfile(1024,pathRandom,tilt,.036+.044*pathRandom());
+  const ridge = ripProfile(1024,pathRandom,tilt,(.036+.044*pathRandom())*preset.rise*intensity,preset.fall);
   const center = .102 + pathRandom()*.033;
   const point = (edge,t,d) => [[t,d],[1-d,t],[t,1-d],[d,t]][edge];
   for (let edge=0; edge<4; edge++) {
     const wide = (edge===0 && (seam || shape==="rip-top")) || (edge===2 && shape==="rip-bottom");
     const n = wide ? 1024 : shape==="torn" ? 256 : 1;
-    const drift = ripProfile(n,random,(random()-.5)*.012,.006+.009*random());
+    const drift = ripProfile(n,random,(random()-.5)*.012,(.006+.009*random())*preset.rise*intensity,preset.fall);
+    const bites=new Float32Array(n+1);
+    if (n>1 && (style==="distressed" || style==="aggressive")) {
+      const worn=style==="distressed";
+      for (let j=0;j<(worn?21:4);j++) {
+        const at=random()*n, span=(worn ? .003+random()*.018:.016+random()*.066)*n;
+        const amount=(wide ? .07:.023)*(.3+random())*intensity;
+        for(let m=Math.max(0,Math.floor(at-span));m<=Math.min(n,at+span);m++) {
+          const t=Math.max(0,1-Math.abs(m-at)/span);
+          bites[m]+=amount*(worn ? Math.sqrt(t)*(.55+random()*.45) : t);
+        }
+      }
+    }
     const thickness = ripProfile(n,random,0,.55);
     for (let k=0; k<=n; k++) {
       const i = edge < 2 ? k : n-k;
@@ -696,12 +736,14 @@ function getTear(shape, index = 0, seed = layoutState.tearSeed || 0) {
         points.push(corner); fiber.push(corner); mini.push(corner);
         continue;
       }
-      const grain = (random()-.5)*.003 + (random()<.03 ? random()*.005 : 0);
+      const grain = ((random()-.5)*.003 + (random()<.03 ? random()*.005 : 0))*intensity*preset.detail;
+      // Compress extremes smoothly, keeping small fibers even on deep rips.
+      const bend=style==="hand" ? .045*Math.sin(t*6+tilt*50)*intensity : 0;
       const depth = wide
-        ? clamp(center+(edge===2 ? -1 : 1)*ridge[i]+drift[i]*.48+grain,.025,.205)
-        : clamp(.018+drift[i]+grain,.004,.044);
+        ? .115+.090*Math.tanh((center-.115+(edge===2?-1:1)*(ridge[i]+bend)+drift[i]*.48+bites[i])/.095)+grain
+        : clamp(.019+.017*Math.tanh(drift[i]/.017)+bites[i]+grain,.002,.077);
       // Widen the exposed paper without enlarging each individual fiber.
-      const base = wide ? .014 : .005;
+      const base = (wide ? .014 : .005)*preset.fiber;
       const grainWidth = (random()-.5)*.6*Math.min(1,spread);
       const pulp = base * Math.max(0,spread*clamp(.94+thickness[i]*.68,.28,1.8)+grainWidth);
       const margin = Math.min(depth*.84,pulp*.55);
@@ -773,6 +815,26 @@ function updateMedia(el,item) {
   media.style.transform = "scale("+item.zoom+")";
   el.style.opacity = (item.opacity ?? 100)/100;
   el.hidden = !!item.hidden;
+  if (item.cut) syncSubject(el,item);
+}
+
+function subjectRect(item,entry) {
+  const format=LAYOUT_FORMATS[layoutState.format];
+  const w=entry.width*format.width,h=entry.height*format.height;
+  const r=coverRect(item.image,{x:0,y:0,width:w,height:h},item);
+  return {x:r.x/w,y:r.y/h,width:r.width/w,height:r.height/h};
+}
+function syncSubject(el,item) {
+  const overlay=el.subjectOverlay;
+  if (!overlay) return;
+  const index=Number(el.dataset.index);
+  const entry=getLayoutPlan(layoutState.template,layoutState.items.length).slots[index];
+  positionSlot(overlay,entry);
+  if (item.cut.front) overlay.style.zIndex=String(20+index);
+  overlay.hidden=!!item.hidden;
+  overlay.style.opacity=(item.opacity??100)/100;
+  const r=subjectRect(item,entry);
+  Object.assign(overlay.firstElementChild.style,{left:r.x*100+"%",top:r.y*100+"%",width:r.width*100+"%",height:r.height*100+"%"});
 }
 
 function setLayoutSelection(index) {
@@ -798,6 +860,11 @@ function attachLayoutGestures(preview) {
   }
   preview.addEventListener("pointerdown",e => {
     if (layoutState.busy || previewOnly || e.button !== 0 || pointers.size >= 2) return;
+    if (tool==="seams") {
+      e.preventDefault();
+      selectNearestSeam(e);
+      return;
+    }
     if (!pointers.size) {
       target = e.target.closest(".layout-slot");
       if (!target) return;
@@ -831,6 +898,7 @@ function attachLayoutGestures(preview) {
       item.angle = ((original.angle+(p.angle-start.angle)*180/Math.PI+540)%360)-180;
       if (Math.abs(item.angle)<2) item.angle = 0;
       positionSlot(target, { x:item.cx-item.w/2,y:item.cy-item.h/2,width:item.w,height:item.h,rotation:item.angle,z:layoutState.selectedIndex+2 });
+      if (item.cut) syncSubject(target,item);
     } else {
       const w = start.slot.width*box.width, h = start.slot.height*box.height;
       const aspect = item.aspect || item.image.naturalWidth/item.image.naturalHeight;
@@ -929,8 +997,17 @@ function renderLayoutPreview() {
     mask.className = "layout-mask";
     mask.append(createPreviewMedia(item));
     el.append(mask);
-    updateMedia(el,item);
     preview.append(el);
+    if (item.cut) {
+      el.classList.toggle("cut-only",item.cut.mode==="remove");
+      const overlay=document.createElement("div");
+      overlay.className="cut-layer";
+      overlay.setAttribute("aria-hidden","true");
+      overlay.append(item.cut.image.cloneNode());
+      el.subjectOverlay=overlay;
+      preview.append(overlay);
+    }
+    updateMedia(el,item);
   });
   appendPreviewDecor(preview,plan.decor.filter(d => d.z >= 2),color);
   previewBadge.textContent = output.label+(layoutHasMotion() ? " · MP4" : " · JPG");
@@ -1006,6 +1083,12 @@ function renderCropEditor() {
   const ui = layoutElements;
   const placing = isFree() && !cropping;
   ui.cropEditor.hidden = !item;
+  for (const id of ["openCutout","layerCutout"]) {
+    const button=byId(id);
+    button.hidden=item?.kind!=="image";
+    button.disabled=!!(layoutState.busy||item?.locked||item?.hidden);
+    button.textContent=item?.cut?"Edit cut":"Cutout";
+  }
   ui.gestureHint.textContent = !item ? "Add media to begin" : item.locked ? "Layer locked" : item.hidden ? "Layer hidden" :
     placing ? "Drag · Pinch · Twist" : "Drag to move · Pinch to zoom";
   if (!item) return;
@@ -1081,9 +1164,10 @@ function renderTearControls() {
 
 function updateShuffleButton() {
   const active = !!layoutElements.preview.querySelector(".has-tear");
-  byId("tearActions").hidden = !active || (tool && !["layout","tears","canvas"].includes(tool));
-  byId("shuffleTears").disabled = byId("editTears").disabled = layoutState.busy;
-  if (!active && tool === "tears") showPanel("layout");
+  renderSeams();
+  byId("tearActions").hidden = !active || (tool && !["layout","tears","canvas","seams"].includes(tool));
+  byId("editTears").disabled = layoutState.busy;
+  if (!active && ["tears","seams"].includes(tool)) showPanel("layout");
   renderTearControls();
 }
 
@@ -1214,7 +1298,7 @@ function addSlotPath(ctx, rect, shape, outline) {
   }
 }
 
-function drawLayoutCover(ctx, source, rect, item, draw = null) {
+function coverRect(source, rect, item) {
   const size = getDrawableSize(source);
   const zoom = item?.zoom || 1;
   const scale = Math.max(rect.width / size.width, rect.height / size.height) * zoom;
@@ -1224,6 +1308,11 @@ function drawLayoutCover(ctx, source, rect, item, draw = null) {
   const maxPanY = Math.max(0, (height - rect.height) / 2);
   const x = rect.x + (rect.width - width) / 2 - maxPanX * (item?.positionX || 0) / 100;
   const y = rect.y + (rect.height - height) / 2 - maxPanY * (item?.positionY || 0) / 100;
+  return {x,y,width,height};
+}
+
+function drawLayoutCover(ctx,source,rect,item,draw=null) {
+  const {x,y,width,height}=coverRect(source,rect,item);
   if (draw) draw(ctx, x, y, width, height);
   else ctx.drawImage(source, x, y, width, height);
 }
@@ -1240,7 +1329,7 @@ function paintTear(ctx,width,height) {
 }
 
 function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight, index) {
-  if (item.hidden || item.opacity === 0) return;
+  if (item.hidden || item.opacity === 0 || item.cut?.mode==="remove") return;
   const width = entry.width * canvasWidth;
   const height = entry.height * canvasHeight;
   const centerX = (entry.x + entry.width / 2) * canvasWidth;
@@ -1252,7 +1341,7 @@ function drawLayoutSlot(ctx, source, entry, item, canvasWidth, canvasHeight, ind
   ctx.rotate((entry.rotation || 0) * Math.PI / 180);
   const tear = getTear(entry.shape,entry.tearIndex ?? index);
   if (entry.frame || tear) {
-    const border = entry.frame ? canvasWidth * .012 : 0;
+    const border = entry.frame ? canvasWidth * (entry.frame==="inset" ? .0062 : .012) : 0;
     ctx.fillStyle = !entry.frame ? "#e8e1d6" : entry.frame === "paper" ? "#f5f0e8" : "#ffffff";
     ctx.shadowColor = entry.frame ? "rgba(0,0,0,.34)" : "transparent";
     ctx.shadowBlur = Math.max(12, width * 0.06);
@@ -1313,7 +1402,7 @@ function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
   });
 }
 
-function drawLayoutCanvas(canvas, sources) {
+function drawLayoutCanvas(canvas, sources, items = layoutState.items) {
   const format = LAYOUT_FORMATS[layoutState.format];
   if (canvas.width !== format.width || canvas.height !== format.height) {
     canvas.width = format.width;
@@ -1333,10 +1422,26 @@ function drawLayoutCanvas(canvas, sources) {
   const layers = plan.slots.map((entry,index) => ({entry,index}));
   for (const entry of plan.decor) layers.push({entry});
   layers.sort((a,b) => (a.entry.z || 1) - (b.entry.z || 1));
+  function drawSubject(item,entry) {
+    if (!item.cut || item.hidden || item.opacity===0) return;
+    const w=entry.width*canvas.width,h=entry.height*canvas.height;
+    const r=subjectRect(item,entry);
+    ctx.save();
+    ctx.globalAlpha=(item.opacity??100)/100;
+    ctx.translate(entry.x*canvas.width+w/2,entry.y*canvas.height+h/2);
+    ctx.rotate(entry.rotation*Math.PI/180);
+    ctx.drawImage(item.cut.image,(r.x-.5)*w,(r.y-.5)*h,r.width*w,r.height*h);
+    ctx.restore();
+  }
   for (const {entry,index} of layers) {
     if (index === undefined) drawCanvasDecor(ctx,[entry],canvas.width,canvas.height,canvasColor);
-    else if (sources[index]) drawLayoutSlot(ctx,sources[index],entry,layoutState.items[index],canvas.width,canvas.height,index);
+    else if (sources[index]) {
+      const item=items[index];
+      drawLayoutSlot(ctx,sources[index],entry,item,canvas.width,canvas.height,index);
+      if (!item.cut?.front) drawSubject(item,entry);
+    }
   }
+  items.forEach((item,i)=>{if(item.cut?.front) drawSubject(item,plan.slots[i]);});
 }
 
 function canvasToJpeg(canvas) {
@@ -1610,7 +1715,7 @@ async function saveDraftNow() {
     const db = await openDraftDB();
     if (version !== draftRevision) return;
     const draft = snapshot();
-    draft.items = draft.items.map(({image,url,...values}) => values);
+    draft.items = draft.items.map(({image,url,cut,...values}) => ({...values,cut:savedCutout(cut)}));
     draft.background = draft.background?.file;
     draft.tearPhoto = draft.tearPhoto?.file;
     const transaction = db.transaction("draft","readwrite");
@@ -1674,13 +1779,17 @@ byId("resumeStudio").onclick = async () => {
     try {
       const draft = await readDraft(false);
       if (!draft?.items.length) throw Error();
-      for (const values of draft.items) loaded.push({...await decodeLayoutFile(values.file),...values});
+      for (const values of draft.items) {
+        const item={...await decodeLayoutFile(values.file),...values};
+        loaded.push(item);
+        if (values.cut) item.cut=await restoreCutout(item.image,values.cut);
+      }
       const background = draft.background ? await decodeLayoutBackground(draft.background) : null;
       const tearPhoto = draft.tearPhoto ? await decodeLayoutBackground(draft.tearPhoto) : null;
       Object.assign(layoutState,defaultTears,draft,{items:loaded,background,tearPhoto});
       collectMedia();
     } catch {
-      loaded.forEach(item => URL.revokeObjectURL(item.url));
+      loaded.forEach(item => {URL.revokeObjectURL(item.url); if(item.cut?.url) URL.revokeObjectURL(item.cut.url);});
       showLayoutToast("Couldn’t restore this draft. Choose your media again.");
       return;
     } finally { layoutState.busy = false; }
@@ -1712,6 +1821,42 @@ byId("collapseDrawer").onclick = () => showPanel(null);
 for (const button of document.querySelectorAll("[data-tool]")) {
   button.onclick = () => showPanel(tool === button.dataset.tool ? null : button.dataset.tool);
 }
+byId("openCutout").onclick=byId("layerCutout").onclick=async()=>{
+  const item=selected();
+  if (layoutState.busy || item?.kind!=="image" || item.locked || item.hidden) return;
+  const plan=getLayoutPlan(layoutState.template,layoutState.items.length);
+  const index=layoutState.selectedIndex;
+  const entry=plan.slots[index], r=subjectRect(item,entry);
+  const bounds={x:-r.x/r.width,y:-r.y/r.height,width:1/r.width,height:1/r.height,above:[]};
+  // Map overlapping frames back into this photo, including tilted prints.
+  const format=LAYOUT_FORMATS[layoutState.format];
+  function rotate(x,y,angle) {
+    const a=angle*Math.PI/180;
+    return [x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a)];
+  }
+  plan.slots.forEach((other,i)=>{
+    if (i===index || layoutState.items[i].hidden || other.z<entry.z || (other.z===entry.z && i<index)) return;
+    const dx=(other.x+other.width/2-entry.x-entry.width/2)*format.width;
+    const dy=(other.y+other.height/2-entry.y-entry.height/2)*format.height;
+    bounds.above.push([[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>{
+      const [a,b]=rotate(x*other.width*format.width/2,y*other.height*format.height/2,other.rotation);
+      const [u,v]=rotate(dx+a,dy+b,-entry.rotation);
+      return [(u/format.width/entry.width+.5-r.x)/r.width,(v/format.height/entry.height+.5-r.y)/r.height];
+    }));
+  });
+  const renderProof=(canvas,cut)=>{
+    const items=layoutState.items.map((value,i)=>i===index?{...value,cut}:value);
+    const sources=items.map((value,i)=>{
+      const media=ui.preview.querySelector('.layout-slot[data-index="'+i+'"] .layout-mask > :first-child');
+      if (value.kind==="video" && media.readyState<2) return null;
+      return {kind:"image",value:value.image||media};
+    });
+    drawLayoutCanvas(canvas,sources,items);
+  };
+  try {
+    await editCutout(item,bounds,cut=>change(()=>{item.cut=cut;}),renderProof);
+  } catch { showLayoutToast("Couldn’t open the cutout editor. Try a smaller photo."); }
+};
 byId("cropMode").onclick = () => { cropping = !cropping; renderCropEditor(); };
 function refreshTears() {
   const plan = getLayoutPlan(layoutState.template,layoutState.items.length);
@@ -1730,16 +1875,108 @@ function changeTears(values) {
   refreshTears();
   commit(before);
 }
-byId("shuffleTears").onclick = () => changeTears({
-  tearSeed: crypto.getRandomValues(new Uint32Array(1))[0]
-});
+function seamEntries() {
+  const {template,items}=layoutState;
+  if (!items.length) return [];
+  return getLayoutPlan(template,items.length).slots.flatMap((slot,i)=>
+    tearShapes.has(slot.shape) ? [{slot,i,index:slot.tearIndex??i}] : []);
+}
+function renderSeams() {
+  const entries=seamEntries();
+  const menu=byId("seamTarget");
+  if (!entries.some(e=>String(e.index)===seamTarget)) seamTarget="all";
+  const all=seamTarget==="all";
+  const settings=seamSettings(seamTarget);
+  const locked=all ? entries.length>0 && entries.every(e=>seamSettings(e.index).locked) : !!settings.locked;
+  const build=[new Option("All seams","all"),...entries.map(({index},j)=>
+    new Option("Seam "+(j+1)+(seamSettings(index).locked?" · locked":""),String(index)))];
+  menu.replaceChildren(...build);
+  menu.value=seamTarget;
+  byId("lockSeam").textContent=locked?"Unlock":"Lock";
+  byId("lockSeam").setAttribute("aria-pressed",locked);
+  byId("shuffleTears").lastChild.nodeValue=all?"Shuffle tears":"Shuffle seam";
+  byId("shuffleTears").disabled=layoutState.busy||locked;
+  byId("tearRoughness").disabled=locked;
+  byId("tearRoughness").value=settings.rough;
+  byId("roughValue").value=settings.rough+"%";
+  for (const el of byId("tearStyles").children) {
+    el.disabled=locked;
+    el.setAttribute("aria-pressed",el.dataset.rip===settings.style);
+  }
+  const highlight=entries.find(e=>String(e.index)===seamTarget);
+  layoutElements.preview.querySelectorAll(".layout-slot").forEach((el,i)=>{
+    el.classList.toggle("seam-focus",i===highlight?.i && tool==="seams");
+  });
+  layoutElements.preview.classList.toggle("editing-seams",tool==="seams");
+}
+function selectNearestSeam(event) {
+  const rect=ui.preview.getBoundingClientRect();
+  let best=Infinity, chosen;
+  for (const {slot,index} of seamEntries()) {
+    const angle=slot.rotation*Math.PI/180;
+    const dx=event.clientX-rect.left-(slot.x+slot.width/2)*rect.width;
+    const dy=event.clientY-rect.top-(slot.y+slot.height/2)*rect.height;
+    const w=rect.width*slot.width,h=rect.height*slot.height;
+    const x=dx*Math.cos(angle)+dy*Math.sin(angle)+w/2;
+    const y=dy*Math.cos(angle)-dx*Math.sin(angle)+h/2;
+    const path=getTear(slot.shape,index).points;
+    for(let i=0;i<path.length;i+=3) {
+      if (slot.shape!=="torn" && (path[i][1]===0 || path[i][1]===1)) continue;
+      const d=Math.hypot(path[i][0]*w-x,path[i][1]*h-y);
+      if (d<best) {best=d;chosen=index;}
+    }
+  }
+  if (chosen!==undefined) {seamTarget=String(chosen);renderSeams();}
+}
+function setSeams(values) {
+  const {template,seams}=layoutState;
+  const next={...seams};
+  for(const {index} of seamEntries()) {
+    if (seamTarget!=="all" && String(index)!==seamTarget) continue;
+    const current=seamSettings(index);
+    if (current.locked && values.locked===undefined) continue;
+    next[template+"/"+index]={...current,...values};
+  }
+  layoutState.seams=next;
+  if (seamTarget==="all") {
+    if (values.style!==undefined) layoutState.tearStyle=values.style;
+    if (values.seed!==undefined) layoutState.tearSeed=values.seed;
+    if (values.rough!==undefined) layoutState.roughness=values.rough;
+  }
+  refreshTears();
+  renderSeams();
+}
+function changeSeams(values) {
+  if(layoutState.busy || previewOnly) return;
+  const before=snapshot();
+  setSeams(values);
+  commit(before);
+}
+byId("shuffleTears").onclick=()=>changeSeams({seed:crypto.getRandomValues(new Uint32Array(1))[0]});
+byId("seamTarget").onchange=e=>{ seamTarget=e.target.value; renderSeams(); };
+byId("lockSeam").onclick=e=>changeSeams({locked:e.currentTarget.getAttribute("aria-pressed")!=="true"});
+byId("tearStyles").onclick=e=>{
+  if (e.target.dataset.rip) changeSeams({style:e.target.dataset.rip});
+};
+let beforeRough;
+byId("tearRoughness").oninput=e=>{
+  beforeRough ||= snapshot();
+  setSeams({rough:Number(e.target.value)});
+};
+byId("tearRoughness").onchange=byId("tearRoughness").onblur=()=>{
+  if (beforeRough) commit(beforeRough);
+  beforeRough=null;
+};
+byId("tearShapes").onclick=()=>{showPanel("seams");showLayoutToast("Tap a tear to edit just that seam.");};
+byId("tearBack").onclick=()=>showPanel("tears");
+byId("finishSeams").onclick=()=>showPanel(previousTool);
 let previousTool;
 byId("editTears").onclick = () => {
-  if (tool !== "tears") previousTool = tool;
+  if (tool !== "tears" && tool !== "seams") previousTool = tool;
   showPanel(tool === "tears" ? previousTool : "tears");
 };
 byId("finishTears").onclick = () => showPanel(previousTool);
-byId("resetTears").onclick = () => changeTears(defaultTears);
+byId("resetTears").onclick = () => changeTears({tearMode:"natural",tearColor:"#e8e1d6",tearPhoto:null,tearWidth:12});
 for (const el of ui.dialog.querySelectorAll("[data-paper-color]")) {
   el.onclick = () => changeTears({tearMode:"color",tearColor:el.dataset.paperColor,tearPhoto:null});
 }
@@ -1822,7 +2059,7 @@ ui.backgroundInput.onchange = async e => {
 };
 
 for (const input of ui.dialog.querySelectorAll("input[type=range]")) {
-  if (input.id === "tearWidth") continue;
+  if (["tearWidth","tearRoughness"].includes(input.id)) continue;
   let before;
   input.oninput = () => {
     const item = selected();
@@ -1881,6 +2118,10 @@ byId("copyLayer").onclick = () => {
   change(() => {
     if (!isFree() && layoutState.items.length >= TEMPLATE_LIMIT) enterFreeform();
     const copy = { ...selected(), locked:false, hidden:false };
+    if (isFree() && copy.tearIndex!==undefined) {
+      copy.tearIndex=Math.max(...layoutState.items.map(i=>i.tearIndex??0))+1;
+      layoutState.seams={...layoutState.seams,["free/"+copy.tearIndex]:seamSettings(selected().tearIndex)};
+    }
     if (isFree()) { copy.cx = clamp(copy.cx+.05,.1,.9); copy.cy = clamp(copy.cy+.05,.1,.9); }
     layoutState.items.push(copy);
     layoutState.selectedIndex = layoutState.items.length-1;

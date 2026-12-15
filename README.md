@@ -8,7 +8,7 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Up to 20 photos at once
 - Video-to-GIF maker with an 8-second trimmer, three motion settings, two output sizes, and looping export
 - FramePost Studio keeps the canvas visible above Layout, Adjust, Layers, and Canvas controls. Tap the active tool to collapse it or use full-screen preview.
-- Swipe through 39 templates including 15 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
+- Swipe through 40 templates including 15 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
 - In a template, drag and pinch to crop each photo, GIF, or video. In Freeform, drag to move a layer, pinch to resize, and twist to rotate. Double-tap to switch between moving and cropping.
 - Choose Torn → Ripped Split or Torn Stack to layer separate photos with irregular seams. Tap Shuffle tears under the canvas to change the cuts without moving the photos. Undo, drafts, and exports preserve the exact pattern. A seam already flattened into a source JPG stays part of that photo.
 - Open Tear fill beside Shuffle tears to pick a color, a separate photo, or the current canvas background. Adjust Width to reveal more or less of it. One fill spans the slide and uses no media slot.
@@ -31,6 +31,16 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Network-first app navigation and forced service-worker update checks
 - Local-only media processing: selected photos and videos are never uploaded
 - No analytics, accounts, uploads, or backend
+
+## Cutouts and torn edges
+
+1. Select two photos in **FramePost Studio** and choose **Editorial → Spotlight**. The first photo fills the slide and the second sits inside the upper border.
+2. Tap the main photo, then **Adjust → Cutout**. Use **Pick** and tap the subject, or use **Auto** for people. The first selection downloads the on-device engine and model. Photos stay in the browser. Dark or crowded shots often need manual corrections.
+3. Orange marks the selection. Pinch to zoom and use **Erase** and **Restore** to refine it. **Clear mask** followed by **Restore** lets you paint only an arm or another detail, even offline. The dashed guides show the photo bounds and approximate positions of overlapping frames.
+4. **Break Frame** retains the framed photo. **Remove BG** keeps only the selected subject. Use **On top** to cross neighboring borders, or turn it off to follow layer order. **Style** shows the isolated subject with a custom outline and shadow. **Preview** checks the result on the slide.
+5. Tap **Apply**. Reopen **Edit cut** to refine it or choose **Original** to remove the mask. Masks are for still photos and are stored at up to 1536 pixels on the long side. They also work in a slide containing GIFs or video.
+
+Under **Tear fill → Style & seams**, tap a seam or select it from the menu. Pick Natural, Aggressive, Magazine, Distressed, or Hand-torn. Use **Roughness** for edge detail and **Shuffle seam** for a new shape. Lock a seam to keep it unchanged when adjusting **All seams**. Fill and width apply across the slide.
 
 ## Local preview
 
@@ -88,3 +98,5 @@ included at `vendor/gifenc-LICENSE.md`.
 
 FramePost vendors omggif 1.0.10 under the MIT License for animated GIF layout
 support in iPhone Safari. Its license is included at `vendor/omggif-LICENSE.txt`.
+
+The cutout tool uses Google MediaPipe Tasks Vision 0.10.21, Magic Touch, and Selfie Segmenter. These assets are served from this site on demand. See [sources](vendor/mediapipe/SOURCES.md) and the [Apache 2.0 license](vendor/mediapipe/LICENSE).

@@ -1,11 +1,12 @@
-const CACHE_NAME = "framepost-v17";
+const CACHE_NAME = "framepost-v18";
 const APP_SHELL = [
   "./",
-  "./?app=framepost-v17",
+  "./?app=framepost-v18",
   "index.html",
-  "styles.css?v=17",
+  "styles.css?v=18",
   "app.js",
-  "layout-studio.js?v=17",
+  "layout-studio.js?v=18",
+  "cutout.js?v=18",
   "vendor/mediabunny-1.66.5.mjs",
   "vendor/gifenc-1.0.3.mjs",
   "vendor/omggif-1.0.10.mjs",
@@ -46,6 +47,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Download the on-device cutout engine only on first use.
+  if (new URL(event.request.url).pathname.includes("/vendor/mediapipe/")) {
+    event.respondWith(caches.open(CACHE_NAME).then(async cache => {
+      const cached = await cache.match(event.request);
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response.ok) await cache.put(event.request,response.clone()).catch(()=>{});
+      return response;
+    }));
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const network = fetch(event.request).then((response) => {
