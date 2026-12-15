@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=18" />
+    <link rel="stylesheet" href="styles.css?v=19" />
     <title>FramePost</title>
   </head>
   <body>
@@ -262,6 +262,7 @@
         <header class="studio-header">
           <button id="closeLayoutDialog" type="button" aria-label="Close Studio" title="Close Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
           <h2>Studio</h2>
+          <button type="button" id="addLayoutMediaButton" aria-label="Add media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Add</span></button>
           <button id="studioUndo" type="button" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L3 10l6 6M3 10h11a6 6 0 0 1 6 6v3"/></svg></button>
           <button id="studioRedo" type="button" aria-label="Redo" title="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l6 6-6 6m6-6H10a6 6 0 0 0-6 6v3"/></svg></button>
           <button id="studioPreview" type="button" aria-label="Full-screen preview" title="Full-screen preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
@@ -290,12 +291,47 @@
           <section data-panel="layout">
           <div class="layout-category-options" id="layoutCategoryOptions" aria-label="Template categories">
             <button class="layout-category active" type="button" data-layout-category="all">All</button>
+            <button class="layout-category" type="button" data-layout-category="new">New 20</button>
+            <button class="layout-category" type="button" data-layout-category="saved">Saved</button>
             <button class="layout-category" type="button" data-layout-category="torn">Torn</button>
             <button class="layout-category" type="button" data-layout-category="clean">Clean</button>
             <button class="layout-category" type="button" data-layout-category="editorial">Editorial</button>
             <button class="layout-category" type="button" data-layout-category="collage">Collage</button>
           </div>
           <div class="layout-template-options" id="layoutTemplateOptions" role="radiogroup" aria-label="Layout template"></div>
+          </section>
+          <section data-panel="frames" hidden>
+            <div class="studio-row compact-row">
+              <select id="frameSelect" aria-label="Select frame"></select>
+              <button id="frameLock">Lock</button><button id="frameReset">Reset</button><button id="saveLayout">Save layout</button>
+            </div>
+            <div class="studio-row compact-row">
+              <button id="sendBack">Back</button><button id="sendFront">Front</button>
+              <button id="frameSnap" aria-pressed="true">Snap</button><button id="frameLink" aria-pressed="true">Link edges</button>
+            </div>
+            <label class="studio-range">Rotation<input type="range" id="frameAngle" min="-180" max="180" value="0"><output id="frameDegrees" for="frameAngle">0°</output></label>
+          </section>
+          <section data-panel="filters" hidden>
+            <div class="studio-row compact-row">
+              <select id="filterScope" aria-label="Filter target"></select>
+              <button id="filterLooks">Looks</button><button id="filterTune">Tune</button><button id="filterMore" aria-label="Filter options">•••</button>
+            </div>
+            <div id="lookPanel">
+              <div class="look-strip" id="lookStrip"></div>
+              <div class="look-strength"><select id="lookGroup" aria-label="Filter collection"></select><span>Mix</span><input id="lookAmount" aria-label="Intensity" type="range" min="0" max="100"><output id="lookValue" for="lookAmount"></output></div>
+            </div>
+            <div id="tunePanel" hidden>
+              <div class="studio-row compact-row">
+                <select id="tuneKey" aria-label="Adjustment"></select>
+                <button id="duoToggle" aria-pressed="false">Duo</button>
+                <input type="color" aria-label="Dark duotone color" id="duoLow"><input type="color" aria-label="Light duotone color" id="duoHigh">
+              </div>
+              <label class="studio-range"><span id="tuneLabel"></span><input id="tuneAmount" type="range" min="-100" max="100"><output id="tuneValue" for="tuneAmount"></output></label>
+            </div>
+            <div id="morePanel" hidden>
+              <div class="studio-row compact-row"><button id="copyLook">Copy</button><button id="pasteLook">Paste</button><button id="saveLook">Save preset</button><button id="resetLook">Reset</button></div>
+              <div class="studio-row compact-row"><select id="savedLooks" aria-label="Saved filters"></select><button id="useLook">Apply</button><button id="deleteLook">Delete</button></div>
+            </div>
           </section>
           <section data-panel="adjust" hidden>
             <div id="layoutCropEditor" hidden>
@@ -384,9 +420,11 @@
           </section>
         </section>
         <nav class="studio-tools" aria-label="Studio tools">
-          <button type="button" id="addLayoutMediaButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add</button>
+
           <button type="button" data-tool="layout" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM11 3v18m0-10h10"/></svg>Layout</button>
           <button type="button" data-tool="adjust" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 17h10m4 0h4M7 4h4v4H7zM13 15h4v4h-4z"/></svg>Adjust</button>
+          <button type="button" data-tool="frames" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H3v4m14-4h4v4M3 17v4h4m10 0h4v-4M7 7h10v10H7z"/></svg>Frames</button>
+          <button type="button" data-tool="filters" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><circle cx="7.5" cy="15" r="6"/><circle cx="16.5" cy="15" r="6"/></svg>Filters</button>
           <button type="button" data-tool="layers" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Layers</button>
           <button type="button" data-tool="canvas" aria-controls="studioDrawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM3 17l6-6 5 5 3-3 4 4M16 7h1v1h-1z"/></svg>Canvas</button>
         </nav>
@@ -445,6 +483,6 @@
     </dialog>
 
     <script src="app.js" defer></script>
-    <script src="layout-studio.js?v=18" type="module"></script>
+    <script src="layout-studio.js?v=19" type="module"></script>
   </body>
 </html>

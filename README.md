@@ -7,9 +7,13 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 
 - Up to 20 photos at once
 - Video-to-GIF maker with an 8-second trimmer, three motion settings, two output sizes, and looping export
-- FramePost Studio keeps the canvas visible above Layout, Adjust, Layers, and Canvas controls. Tap the active tool to collapse it or use full-screen preview.
-- Swipe through 40 templates including 15 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
+- FramePost Studio keeps the canvas visible above Layout, Adjust, Frames, Filters, Layers, and Canvas controls. Tap the active tool to collapse it or use full-screen preview.
+- Swipe through 60 templates including 35 torn and textured layouts. Use up to six layers per template, or eight in Freeform, with up to two videos and three GIFs.
 - In a template, drag and pinch to crop each photo, GIF, or video. In Freeform, drag to move a layer, pinch to resize, and twist to rotate. Double-tap to switch between moving and cropping.
+- Open **Layout → New 20** for Ripped Magazine, DIY Punk Zine, Shredded, Paste-Up and Breakout. Start with at least two photos to see how the layouts differ. Add a cutout under Adjust to bring a subject across the edge of a Breakout frame.
+- In **Frames**, drag a frame or its center grip, resize with an edge or corner, or pinch and twist. Snap shows alignment guides. Link edges resizes neighboring frames that share a straight divider. Use the frame menu for covered layers, then Back or Front to change their order. Save layout stores a design without media on this device. Reuse it under Layout → Saved with the same number of layers.
+- **Filters** has 41 looks and an Original option. Tap a frame or choose a target in the menu. Frame filters affect the source and its cutout. Cutout adds a separate treatment to the subject. Background targets a background photo. Project applies last, across the current composition. Hold the canvas to compare against the unfiltered version.
+- Use Mix for intensity or Tune for light, color, texture and duotone adjustments. The ••• menu copies, pastes, saves and resets looks. Presets and saved layouts stay in this browser and disappear if you clear its site data.
 - Choose Torn → Ripped Split or Torn Stack to layer separate photos with irregular seams. Tap Shuffle tears under the canvas to change the cuts without moving the photos. Undo, drafts, and exports preserve the exact pattern. A seam already flattened into a source JPG stays part of that photo.
 - Open Tear fill beside Shuffle tears to pick a color, a separate photo, or the current canvas background. Adjust Width to reveal more or less of it. One fill spans the slide and uses no media slot.
 - Change stacking order, duplicate, hide, lock, remove, and adjust opacity. Undo and redo keep up to 24 edits during the session.

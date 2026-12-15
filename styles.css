@@ -697,3 +697,55 @@ button:disabled { opacity: .48; cursor: wait; }
 #cutSlide { pointer-events:none; }
 #cutDialog [hidden] { display:none!important; }
 @media (max-width:370px) { #cutDialog .cut-mode button { font-size:.74rem; } }
+
+/* Direct frame editing and color controls */
+.studio-tools { grid-template-columns:repeat(6,minmax(0,1fr)); }
+.studio-header #addLayoutMediaButton { display:flex; align-items:center; justify-content:center; width:auto; min-width:40px; gap:3px; margin-right:4px; color:var(--highlight); font-size:.85rem; }
+.studio-header #addLayoutMediaButton svg { width:20px; }
+.family-divider { scroll-snap-align:start; writing-mode:vertical-rl; transform:rotate(180deg); text-align:center; color:var(--highlight); font-size:.71rem; font-weight:600; }
+.layout-template-options:has(.family-divider) { scroll-snap-type:none; }
+.studio-header h2 { padding-right:7px; }
+.saved-hint { padding-block:24px; font-size:.86rem; white-space:normal; color:#d6d4dd; }
+.layout-dialog .delete-saved { align-self:flex-start; flex:none; margin-left:-14px; width:32px; height:36px; font-size:1.3rem; color:#bab8bf; }
+.filter-proof { position:absolute; inset:0; width:100%; height:100%; z-index:40; pointer-events:none; }
+.frame-edit .layout-slot.selected::after, .focus-mode :is(.frame-box,.align-line) { display:none; }
+.frame-box { position:absolute; pointer-events:none; border:1.5px solid var(--highlight); box-shadow:0 0 0 1px #160f0b6b; }
+.frame-box.locked { border-style:dashed; }
+.layout-preview:not(.graded) .grade-outline { display:none; }
+.layout-preview .grade-outline { border:1px solid var(--highlight); }
+.layout-preview:has(.filter-proof[hidden]) .layout-slot.selected::after { display:none; }
+.frame-box i { display:grid; place-items:center; position:absolute; width:32px; height:32px; transform:translate(-50%,-50%); pointer-events:auto; cursor:grab; }
+.frame-box i::after { content:""; width:10px; height:10px; border-radius:50%; background:white; border:1.5px solid #d56038; box-shadow:0 1px 3px #0009; }
+.frame-box [data-edge=move]::after { content:"✥"; border:1px solid #fffc; background:#0c0b0b99; color:white; font:20px/28px system-ui; width:28px; height:28px; text-align:center; }
+.align-line { position:absolute; z-index:70; pointer-events:none; background:#76efff; box-shadow:0 0 2px #0009; }
+.axis-x { top:0; bottom:0; width:1px; }
+.axis-y { left:0; right:0; height:1px; }
+.compact-row { gap:6px; }
+.layout-dialog .compact-row button { padding-inline:10px; flex:none; }
+.compact-row select,.look-strength select { color:#efedf2; background:#313137; border:1px solid #424248; border-radius:9px; padding:0 5px; min-width:0; height:34px; font:500 .81rem system-ui; flex:1; }
+.compact-row input[type=color] { padding:1px; width:38px; height:34px; border:none; border-radius:6px; background:#38383e; }
+[data-panel=frames] .compact-row + .compact-row button { flex:1 0 auto; }
+[data-panel=frames],#tunePanel,#morePanel { display:grid; gap:6px; }
+.look-strip { display:flex; gap:6px; height:73px; overflow-x:auto; scrollbar-width:none; align-items:center; padding-inline:2px; }
+.look-strip::-webkit-scrollbar { display:none; }
+.layout-dialog .look-strip button { flex:none; display:grid; justify-items:center; gap:4px; font-size:.71rem; padding:3px 2px 0; white-space:nowrap; background:transparent; color:#d2cfd9; }
+.look-strip canvas { width:58px; height:42px; border-radius:6px; }
+.layout-dialog .look-strip .active { color:var(--highlight); }
+.look-strip .active canvas { outline:2px solid var(--highlight); outline-offset:1px; }
+.look-strength { display:grid; grid-template-columns:minmax(80px,1fr) auto minmax(50px,1.5fr) 36px; align-items:center; gap:8px; font-size:.78rem; height:38px; font-variant-numeric:tabular-nums; }
+.look-strength input { width:100%; accent-color:var(--highlight); height:32px; margin:0; }
+.look-strength output { text-align:right; }
+@media (max-width:380px),(max-height:700px) {
+  .layout-dialog .compact-row button { font-size:.77rem; padding-inline:7px; }
+  .compact-row { gap:4px; }
+  .studio-tools button { font-size:.73rem; }
+  .look-strip { height:65px; }
+  .look-strip canvas { width:52px; height:37px; }
+  .look-strength { height:35px; }
+  [data-panel=frames],#tunePanel,#morePanel { gap:3px; }
+}
+@media (max-width:365px) {
+  .studio-header #addLayoutMediaButton span { display:none; }
+  .compact-row select,.look-strength select { font-size:.75rem; padding-inline:2px; }
+  .layout-dialog .compact-row button { padding-inline:6px; }
+}

@@ -1,5 +1,7 @@
 "use strict";
-import { editCutout, restoreCutout, savedCutout } from "./cutout.js?v=18";
+import { editCutout, restoreCutout, savedCutout } from "./cutout.js?v=19";
+import {newLayouts,tornPlan,snapMove,resize} from "./frames.js?v=19";
+import {controls,positive,looks,grade,enabled,processed,clearGrades} from "./filters.js?v=19";
 
 const LAYOUT_FORMATS = {
   portrait: { width: 1080, height: 1350, label: "4:5" },
@@ -58,7 +60,10 @@ const LAYOUT_TEMPLATES = [
 const defaultSeams = {tearStyle:"natural",roughness:50,seams:{}};
 let seamTarget = "all";
 const defaultTears = { ...defaultSeams, tearMode:"natural", tearColor:"#e8e1d6", tearPhoto:null, tearWidth:12 };
+LAYOUT_TEMPLATES.push(...newLayouts);
+const defaultEdit={projectFilter:null,backgroundFilter:null,frames:null};
 const layoutState = {
+  ...defaultEdit,
   ...defaultTears,
   items: [],
   template: "grid",
@@ -489,8 +494,8 @@ const mediaUrls = new Set();
 
 // Share media across snapshots. One drag or slider adjustment creates one history entry.
 function snapshot() {
-  const { template, format, color, background, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items } = layoutState;
-  return { template, format, color, background, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items: items.map(item => ({ ...item })) };
+  const { template, format, color, background, frames, projectFilter, backgroundFilter, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items } = layoutState;
+  return { template, format, color, background, frames, projectFilter, backgroundFilter, paper, tearSeed, tearStyle, roughness, seams, tearMode, tearColor, tearPhoto, tearWidth, selectedIndex, items: items.map(item => ({ ...item })) };
 }
 
 function collectMedia() {
@@ -542,8 +547,11 @@ function showPanel(name) {
   document.querySelectorAll("[data-panel]").forEach(el => { el.hidden = el.dataset.panel !== tool; });
   document.querySelectorAll("[data-tool]").forEach(el => el.setAttribute("aria-expanded", String(el.dataset.tool === tool)));
   if (tool === "layout") revealActive(layoutElements.templateOptions);
+  if(tool==="filters" && selected()) thumbKey="";
+  if(selected()) renderCropEditor();
   updateShuffleButton();
   if (tool === "layers") revealActive(layoutElements.mediaTray);
+  renderTools();
 }
 
 function revealActive(row) {
@@ -558,6 +566,7 @@ function setPreviewOnly(value) {
   previewOnly = value;
   layoutElements.dialog.classList.toggle("focus-mode", value);
   byId("exitPreview").hidden = !value;
+  scheduleProof();
   byId(value ? "exitPreview" : "studioPreview").focus({ preventScroll: true });
 }
 
@@ -569,7 +578,14 @@ function gridPlan(count) {
   });
 }
 
-function getLayoutPlan(template, count, miniature = false) {
+function getLayoutPlan(template,count,miniature=false) {
+  const plan=templatePlan(template,count,miniature);
+  if(!miniature && template===layoutState.template && layoutState.frames?.length===count) {
+    plan.slots=layoutState.frames.map((s,i)=>({...plan.slots[i],...s}));
+  }
+  return plan;
+}
+function templatePlan(template, count, miniature = false) {
   count = Math.max(1, count);
   if (template === "free") {
     const slots = miniature ? [slot(.09,.07,.64,.54,{rotation:-8}),slot(.31,.37,.6,.55,{rotation:10})]
@@ -580,7 +596,9 @@ function getLayoutPlan(template, count, miniature = false) {
   }
   const plan = baseLayoutPlan(template, Math.min(count, 4));
   const rows = count - 1;
-  if (template === "spotlight") {
+  const torn=tornPlan(template,count);
+  if(torn) plan.slots=torn.slots;
+  else if (template === "spotlight") {
     plan.slots = [slot(0,0,1,1)];
     if (count>1) {
       plan.slots.push(slot(.033,.06,.934,.27,{z:4,frame:"inset"}));
@@ -650,6 +668,7 @@ function enterFreeform() {
     .sort((a,b) => a.z-b.z).map(layer => layer.item);
   layoutState.selectedIndex = layoutState.items.indexOf(active);
   layoutState.template = "free";
+  layoutState.frames=null;
   layoutState.seams=seams;
 }
 
@@ -845,6 +864,7 @@ function setLayoutSelection(index) {
   }
   renderCropEditor();
   if (tool === "layers") revealActive(layoutElements.mediaTray);
+  renderTools();
 }
 
 function attachLayoutGestures(preview) {
@@ -860,6 +880,12 @@ function attachLayoutGestures(preview) {
   }
   preview.addEventListener("pointerdown",e => {
     if (layoutState.busy || previewOnly || e.button !== 0 || pointers.size >= 2) return;
+    if (tool==="frames") return;
+    if (tool==="filters") {
+      const layer=e.target.closest(".layout-slot");
+      if(layer) setLayoutSelection(Number(layer.dataset.index));
+      return;
+    }
     if (tool==="seams") {
       e.preventDefault();
       selectNearestSeam(e);
@@ -899,6 +925,7 @@ function attachLayoutGestures(preview) {
       if (Math.abs(item.angle)<2) item.angle = 0;
       positionSlot(target, { x:item.cx-item.w/2,y:item.cy-item.h/2,width:item.w,height:item.h,rotation:item.angle,z:layoutState.selectedIndex+2 });
       if (item.cut) syncSubject(target,item);
+      if (filteredScene()) frameOverlay();
     } else {
       const w = start.slot.width*box.width, h = start.slot.height*box.height;
       const aspect = item.aspect || item.image.naturalWidth/item.image.naturalHeight;
@@ -918,6 +945,7 @@ function attachLayoutGestures(preview) {
       updateMedia(target,item);
     }
     renderCropEditor();
+    scheduleProof();
   });
   function finish(e) {
     if (!pointers.delete(e.pointerId)) return;
@@ -968,6 +996,7 @@ function renderLayoutPreview() {
   const { preview,previewBadge } = layoutElements;
   const { items, format, color, template, background } = layoutState;
   preview.replaceChildren();
+  stopProof();
   const plan = getLayoutPlan(template,items.length);
   const output = LAYOUT_FORMATS[format];
   preview.style.setProperty("--ratio",output.width/output.height);
@@ -1024,8 +1053,22 @@ function renderTemplateOptions() {
     el.classList.toggle("active",active);
     el.setAttribute("aria-pressed",active);
   });
-  for (const template of LAYOUT_TEMPLATES) {
-    if (layoutState.category !== "all" && template.category !== layoutState.category) continue;
+  const category=layoutState.category;
+  const catalog=category==="saved"?savedTemplates():LAYOUT_TEMPLATES;
+  if (!catalog.length) {
+    const text=document.createElement("span");
+    text.className="saved-hint";text.textContent="Use Frames → Save layout to reuse a design here.";
+    row.append(text);
+  }
+  let family;
+  for (const template of catalog) {
+    if (category==="new" && !template.series) continue;
+    if (!["new","saved","all"].includes(category) && template.category!==category) continue;
+    if (category==="new" && family!==template.series) {
+      family=template.series;
+      const section=document.createElement("b");
+      section.className="family-divider";section.textContent=family;row.append(section);
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.className = "layout-template";
@@ -1035,7 +1078,7 @@ function renderTemplateOptions() {
     button.setAttribute("aria-checked",String(template.id === layoutState.template));
     const mini = document.createElement("span");
     mini.className = "layout-template-mini";
-    const plan = getLayoutPlan(template.id,clamp(layoutState.items.length || 4,2,TEMPLATE_LIMIT),true);
+    const plan = template.slots?template:getLayoutPlan(template.id,clamp(layoutState.items.length || 4,2,TEMPLATE_LIMIT),true);
     for (const entry of plan.slots) {
       const tile = document.createElement("i");
       positionSlot(tile,entry);
@@ -1044,9 +1087,17 @@ function renderTemplateOptions() {
       mini.append(tile);
     }
     const label = document.createElement("strong");
-    label.textContent = template.name;
+    label.textContent = template.name+(template.slots?" · "+template.slots.length:"");
     button.append(mini,label);
     row.append(button);
+    if(template.slots) {
+      const del=document.createElement("button");
+      del.className="delete-saved";del.textContent="×";del.setAttribute("aria-label","Delete "+template.name);
+      del.onclick=()=>{if(confirm("Delete saved layout “"+template.name+"”?")) {
+        storeLocal("templates",catalog.filter(t=>t.id!==template.id));renderTemplateOptions();
+      }};
+      row.append(del);
+    }
   }
   row.scrollLeft = oldScroll;
   revealActive(row);
@@ -1193,9 +1244,11 @@ function renderLayoutStudio() {
   updateShuffleButton();
   ui.close.disabled = busy;
   document.querySelectorAll("[data-tool]").forEach(el => {
-    el.disabled = busy || (!items.length && ["adjust","layers"].includes(el.dataset.tool));
+    el.disabled = busy || (!items.length && ["adjust","layers","frames","filters"].includes(el.dataset.tool));
   });
-  if (!items.length && ["adjust","layers"].includes(tool)) showPanel("layout");
+  if (!items.length && ["adjust","layers","frames","filters"].includes(tool)) showPanel("layout");
+  renderTools();
+  scheduleProof();
 }
 
 function canAdd(kind,items) {
@@ -1228,9 +1281,10 @@ async function addLayoutFiles(fileList, fresh = false) {
   if (loaded.length) {
     if (fresh) {
       undoStack.length = redoStack.length = 0;
-      Object.assign(layoutState,{...defaultTears,items:[],background:null,color:"#17141b",format:"portrait",paper:false,tearSeed:0,template:"grid",category:"all"});
+      Object.assign(layoutState,{...defaultEdit,...defaultTears,items:[],background:null,color:"#17141b",format:"portrait",paper:false,tearSeed:0,template:"grid",category:"all"});
       showPanel("layout");
     }
+    if(layoutState.frames && !isFree()) enterFreeform();
     const offset = layoutState.items.length;
     layoutState.items.push(...loaded);
     layoutState.selectedIndex = offset;
@@ -1324,7 +1378,10 @@ function paintTear(ctx,width,height) {
   ctx.resetTransform();
   ctx.fillStyle = color;
   ctx.fillRect(0,0,width,height);
-  if (photo?.image) drawLayoutCover(ctx,photo.image,{x:0,y:0,width,height},null);
+  if (photo?.image) {
+    const image=photo===layoutState.background ? processed(photo.image,layoutState.backgroundFilter,Math.max(width,height),true) : photo.image;
+    drawLayoutCover(ctx,image,{x:0,y:0,width,height},null);
+  }
   ctx.restore();
 }
 
@@ -1402,12 +1459,14 @@ function drawCanvasDecor(ctx, entries, canvasWidth, canvasHeight, color) {
   });
 }
 
-function drawLayoutCanvas(canvas, sources, items = layoutState.items) {
+function drawLayoutCanvas(canvas, sources, items = layoutState.items, limit = 1080, projectLook = layoutState.projectFilter) {
   const format = LAYOUT_FORMATS[layoutState.format];
-  if (canvas.width !== format.width || canvas.height !== format.height) {
-    canvas.width = format.width;
-    canvas.height = format.height;
+  const height=Math.round(limit*format.height/format.width);
+  if (canvas.width !== limit || canvas.height !== height) {
+    canvas.width = limit;
+    canvas.height = height;
   }
+  const maxSource=Math.max(limit,height);
   const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -1416,7 +1475,7 @@ function drawLayoutCanvas(canvas, sources, items = layoutState.items) {
   ctx.fillStyle = canvasColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (layoutState.background?.image) {
-    drawLayoutCover(ctx, layoutState.background.image, { x: 0, y: 0, width: canvas.width, height: canvas.height }, null);
+    drawLayoutCover(ctx, processed(layoutState.background.image,layoutState.backgroundFilter,maxSource,true), { x: 0, y: 0, width: canvas.width, height: canvas.height }, null);
   }
   // Match the preview's stacking order, including paper between photos.
   const layers = plan.slots.map((entry,index) => ({entry,index}));
@@ -1430,18 +1489,24 @@ function drawLayoutCanvas(canvas, sources, items = layoutState.items) {
     ctx.globalAlpha=(item.opacity??100)/100;
     ctx.translate(entry.x*canvas.width+w/2,entry.y*canvas.height+h/2);
     ctx.rotate(entry.rotation*Math.PI/180);
-    ctx.drawImage(item.cut.image,(r.x-.5)*w,(r.y-.5)*h,r.width*w,r.height*h);
+    const subject=processed(item.cut.image,item.filter,maxSource,true);
+    ctx.drawImage(processed(subject,item.cutFilter,maxSource,subject===item.cut.image),(r.x-.5)*w,(r.y-.5)*h,r.width*w,r.height*h);
     ctx.restore();
   }
   for (const {entry,index} of layers) {
     if (index === undefined) drawCanvasDecor(ctx,[entry],canvas.width,canvas.height,canvasColor);
     else if (sources[index]) {
       const item=items[index];
-      drawLayoutSlot(ctx,sources[index],entry,item,canvas.width,canvas.height,index);
+      const source=sources[index];
+      const adjusted=enabled(item.filter) && !item.hidden && item.cut?.mode!=="remove"
+        ? {kind:"image",value:processed(source.value,item.filter,maxSource,item.kind==="image",source.kind==="sample")}
+        : source;
+      drawLayoutSlot(ctx,adjusted,entry,item,canvas.width,canvas.height,index);
       if (!item.cut?.front) drawSubject(item,entry);
     }
   }
   items.forEach((item,i)=>{if(item.cut?.front) drawSubject(item,plan.slots[i]);});
+  grade(canvas,projectLook);
 }
 
 function canvasToJpeg(canvas) {
@@ -1458,9 +1523,9 @@ async function makeStillLayout() {
   return new File([blob], `framepost-layout-${format.label.replace(":", "x")}.jpg`, { type: "image/jpeg", lastModified: Date.now() });
 }
 
-async function prepareGifResource(item) {
+async function prepareGifResource(item,rasterOnly=false) {
   const data = await item.file.arrayBuffer();
-  if (window.ImageDecoder) {
+  if (window.ImageDecoder && !rasterOnly) {
     const decoder = new ImageDecoder({ data, type: item.file.type || "image/gif" });
     await decoder.tracks.ready;
     const track = decoder.tracks.selectedTrack;
@@ -1760,7 +1825,7 @@ byId("clearStudio").onclick = async () => {
       transaction.onerror = transaction.onabort = reject;
     });
     undoStack.length = redoStack.length = 0;
-    Object.assign(layoutState,{...defaultTears,items:[],background:null,selectedIndex:0});
+    Object.assign(layoutState,{...defaultEdit,...defaultTears,items:[],background:null,selectedIndex:0});
     collectMedia();
     releaseLayoutResult();
     byId("resumeStudio").hidden = true;
@@ -1786,7 +1851,7 @@ byId("resumeStudio").onclick = async () => {
       }
       const background = draft.background ? await decodeLayoutBackground(draft.background) : null;
       const tearPhoto = draft.tearPhoto ? await decodeLayoutBackground(draft.tearPhoto) : null;
-      Object.assign(layoutState,defaultTears,draft,{items:loaded,background,tearPhoto});
+      Object.assign(layoutState,defaultEdit,defaultTears,draft,{items:loaded,background,tearPhoto});
       collectMedia();
     } catch {
       loaded.forEach(item => {URL.revokeObjectURL(item.url); if(item.cut?.url) URL.revokeObjectURL(item.cut.url);});
@@ -1798,7 +1863,442 @@ byId("resumeStudio").onclick = async () => {
   renderLayoutStudio();
 };
 
+function localList(name) {
+  try {const list=JSON.parse(localStorage.getItem("framepost-"+name)||"[]");return Array.isArray(list)?list:[];}
+  catch {return [];}
+}
+function storeLocal(name,list) {
+  try {localStorage.setItem("framepost-"+name,JSON.stringify(list));return true;}
+  catch {showLayoutToast("Couldn’t save on this device. Check browser storage.");return false;}
+}
+const savedTemplates=()=>localList("templates");
+const currentPlan=()=>getLayoutPlan(layoutState.template,layoutState.items.length);
+const frameSlots=()=>currentPlan().slots.map(s=>({...s}));
+const editFrame=()=>tool==="frames" && selected();
+const framePoints=["nw","n","ne","e","se","s","sw","w","move"];
+let snapping=true,linking=true,frameStart;
+function assignFrames(slots) {
+  if(isFree()) {
+    slots.forEach((s,i)=>Object.assign(layoutState.items[i],{cx:s.x+s.width/2,cy:s.y+s.height/2,w:s.width,h:s.height,angle:s.rotation}));
+  } else {
+    layoutState.frames=slots.map(({x,y,width,height,rotation,z})=>({x,y,width,height,rotation,z}));
+  }
+}
+function frameOverlay(guides=[]) {
+  const preview=layoutElements.preview;
+  preview.querySelectorAll(".frame-box,.align-line").forEach(el=>el.remove());
+  preview.classList.toggle("frame-edit",!!editFrame());
+  if (!selected()||selected().hidden) return;
+  const highlight=tool==="filters" && ["frame","subject"].includes(filterTarget);
+  if (!editFrame() && !highlight && !["adjust","layers"].includes(tool)) return;
+  const slot=currentPlan().slots[layoutState.selectedIndex];
+  const el=document.createElement("div");
+  el.className="frame-box"+(selected().locked?" locked":"");
+  positionSlot(el,slot);
+  el.style.zIndex=65;
+  if(!editFrame()) {
+    el.classList.add("grade-outline");
+    preview.append(el);
+    return;
+  }
+  // Keep grips reachable even on full-bleed or rotated frames.
+  const box=preview.getBoundingClientRect();
+  const angle=slot.rotation*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  const w=slot.width*box.width,h=slot.height*box.height;
+  const centerX=slot.x*box.width+w/2,centerY=slot.y*box.height+h/2;
+  const placed=[];
+  if (!selected().locked) for(const handle of framePoints){
+    const dot=document.createElement("i");
+    dot.dataset.edge=handle;
+    const x=handle==="move"?0:handle.includes("w")?-w/2:handle.includes("e")?w/2:0;
+    const y=handle.includes("n")?-h/2:handle.includes("s")?h/2:0;
+    const px=clamp(centerX+x*c-y*s,10,box.width-10)-centerX;
+    const py=clamp(centerY+x*s+y*c,10,box.height-10)-centerY;
+    if(handle!=="move" && placed.some(([a,b])=>Math.hypot(px-a,py-b)<21))continue;
+    placed.push([px,py]);
+    dot.style.left="calc(50% + "+(px*c+py*s)+"px)";
+    dot.style.top="calc(50% + "+(py*c-px*s)+"px)";
+    el.append(dot);
+  }
+  preview.append(el);
+  for (const {axis,at} of guides) {
+    const line=document.createElement("i");line.className="align-line axis-"+axis;
+    line.style[axis==="x"?"left":"top"]=at*100+"%";preview.append(line);
+  }
+  byId("frameAngle").value=Math.round(slot.rotation);
+  byId("frameDegrees").value=Math.round(slot.rotation)+"°";
+}
+function renderTools() {
+  if(tool!=="filters") frameOverlay();
+  if(editFrame()){
+    const {items,selectedIndex}=layoutState;
+    const field=byId("frameSelect");
+    field.replaceChildren(...items.map((item,i)=>new Option("Frame "+(i+1)+(item.hidden?" · hidden":""),i)));
+    field.value=selectedIndex;
+    byId("frameLock").textContent=selected().locked?"Unlock":"Lock";
+    const order=frameSlots().map((s,i)=>({i,z:s.z})).sort((a,b)=>a.z-b.z);
+    for (const id of ["frameAngle","frameReset","sendBack","sendFront"]) byId(id).disabled=!!selected().locked;
+    if(order[0].i===selectedIndex) byId("sendBack").disabled=true;
+    if(order.at(-1).i===selectedIndex) byId("sendFront").disabled=true;
+    layoutElements.gestureHint.textContent=selected().locked?"Frame locked":"Drag · Pinch · Twist";
+  }
+  if(tool==="filters"&&selected()) renderFilters();
+}
+function syncFrames(slots,guides) {
+  assignFrames(slots);
+  layoutElements.preview.querySelectorAll(".layout-slot").forEach((el,i)=>{
+    positionSlot(el,slots[i]);
+    if(layoutState.items[i].cut) syncSubject(el,layoutState.items[i]);
+  });
+  frameOverlay(guides);
+  scheduleProof();
+}
+new ResizeObserver(()=>{if(editFrame() && !frameStart)frameOverlay();}).observe(layoutElements.preview);
+function bindFrameGestures(preview) {
+  const fingers=new Map();
+  let before,moved,handle;
+  function measure() {
+    const [a,b=a]=fingers.values();
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)),a:Math.atan2(b.y-a.y,b.x-a.x)};
+  }
+  function start() {
+    frameStart={...measure(),slots:frameSlots(),index:layoutState.selectedIndex,box:preview.getBoundingClientRect()};
+  }
+  preview.addEventListener("pointerdown",e=>{
+    if(!editFrame() || layoutState.busy || previewOnly || e.button!==0 || fingers.size>=2)return;
+    if(!fingers.size){
+      handle=e.target.dataset.edge;
+      const layer=e.target.closest(".layout-slot");
+      if (!handle && layer) setLayoutSelection(Number(layer.dataset.index));
+      if (!handle && !layer) return;
+      if (handle==="move") handle=null;
+      if (selected().locked||selected().hidden)return;
+      before=snapshot();moved=false;
+    } else handle=null;
+    e.preventDefault();
+    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(e.isTrusted) preview.setPointerCapture(e.pointerId);
+    start();
+  });
+  preview.addEventListener("pointermove",e=>{
+    if(!fingers.has(e.pointerId)||!editFrame()||frameStart.index!==layoutState.selectedIndex||layoutState.busy)return;
+    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const p=measure(), {box,index}=frameStart;
+    const dx=p.x-frameStart.x,dy=p.y-frameStart.y;
+    if(!moved && fingers.size===1 && Math.hypot(dx,dy)<2)return;
+    moved=true;
+    const slots=frameStart.slots.map(s=>({...s})),s=slots[index];
+    let guides=[];
+    if(handle) resize(slots,index,handle,dx,dy,box,linking,i=>layoutState.items[i].locked);
+    else {
+      const factor=clamp(p.d/frameStart.d,.055/Math.min(s.width,s.height),3/Math.max(s.width,s.height));
+      s.x+=dx/box.width+s.width*(1-factor)/2;
+      s.y+=dy/box.height+s.height*(1-factor)/2;
+      s.width*=factor;s.height*=factor;
+      s.rotation=(s.rotation+(p.a-frameStart.a)*180/Math.PI+540)%360-180;
+      if(snapping && Math.abs(s.rotation)<2)s.rotation=0;
+      guides=snapMove(s,slots.filter((_,i)=>i!==index&&!layoutState.items[i].hidden),box,snapping);
+    }
+    syncFrames(slots,guides);
+  });
+  function end(e) {
+    if(!fingers.delete(e.pointerId))return;
+    if(fingers.size){start();return;}
+    if(moved) commit(before);
+    frameStart=null;before=null;renderTools();
+  }
+  for(const name of ["pointerup","pointercancel","lostpointercapture"])preview.addEventListener(name,end);
+}
+byId("frameSelect").onchange=e=>setLayoutSelection(Number(e.target.value));
+byId("frameSnap").onclick=e=>e.currentTarget.setAttribute("aria-pressed",snapping=!snapping);
+byId("frameLink").onclick=e=>e.currentTarget.setAttribute("aria-pressed",linking=!linking);
+byId("frameLock").onclick=()=>change(()=>{selected().locked=!selected().locked;});
+byId("frameReset").onclick=()=>change(()=>{
+  const slots=frameSlots(),i=layoutState.selectedIndex;
+  slots[i]=isFree()?gridPlan(slots.length)[i]:templatePlan(layoutState.template,slots.length).slots[i];
+  assignFrames(slots);
+});
+let rotating;
+byId("frameAngle").oninput=e=>{
+  rotating ||= snapshot();
+  const slots=frameSlots();slots[layoutState.selectedIndex].rotation=Number(e.target.value);
+  syncFrames(slots);
+};
+byId("frameAngle").onchange=byId("frameAngle").onblur=()=>{if(rotating)commit(rotating);rotating=null;};
+function reorderFrame(front) {
+  change(()=>{
+    const slots=frameSlots(),index=layoutState.selectedIndex;
+    if (isFree()) {
+      const [item]=layoutState.items.splice(index,1);
+      layoutState.selectedIndex=front?slots.length-1:0;
+      layoutState.items.splice(layoutState.selectedIndex,0,item);
+    } else {
+      const order=slots.map((_,i)=>i).filter(i=>i!==index).sort((a,b)=>slots[a].z-slots[b].z);
+      order.splice(front?order.length:0,0,index);
+      order.forEach((i,k)=>{ slots[i].z=2+k; });
+      assignFrames(slots);
+    }
+  });
+}
+byId("sendBack").onclick=()=>reorderFrame(false);
+byId("sendFront").onclick=()=>reorderFrame(true);
+byId("saveLayout").onclick=()=>{
+  const name=prompt("Name this layout. It saves the frames without your photos.","My layout "+(savedTemplates().length+1))?.trim();
+  if(!name)return;
+  const {template,format,paper,tearSeed,tearStyle,roughness,tearWidth,seams}=layoutState;
+  const saved={name:name.slice(0,35),id:"saved-"+Date.now(),template,format,paper,tearSeed,tearStyle,roughness,tearWidth,seams,slots:frameSlots()};
+  if(storeLocal("templates",[saved,...savedTemplates()]))showLayoutToast("Saved to Layout → Saved");
+};
+function applySaved(id) {
+  const design=savedTemplates().find(s=>s.id===id);
+  if(!design)return;
+  const {slots,name,id:ignored,...values}=design;
+  if(slots.length!==layoutState.items.length)return showLayoutToast("Choose "+slots.length+" layers to use this layout.");
+  change(()=>{
+    Object.assign(layoutState,values,{frames:null});
+    if(isFree())slots.forEach((s,i)=>Object.assign(layoutState.items[i],{shape:s.shape,tearIndex:s.tearIndex??i}));
+    assignFrames(slots);
+    cropping=false;
+  });
+}
+
+let proofTimer=0, proofRevision=0, comparing=false;
+const gifPreviews=new Map();
+function stopProof() {
+  cancelAnimationFrame(proofTimer);proofTimer=0;proofRevision++;
+  for (const entry of gifPreviews.values()) if(entry.resource) disposeMotionResources([entry.resource]);
+  gifPreviews.clear();
+}
+function filteredScene() {
+  return enabled(layoutState.projectFilter) || (layoutState.background && enabled(layoutState.backgroundFilter)) ||
+    layoutState.items.some(i=>enabled(i.filter)||i.cut&&enabled(i.cutFilter));
+}
+function previewSource(item,i,time) {
+  if(item.hidden || item.opacity===0)return null;
+  if(item.kind==="video"){
+    const v=layoutElements.preview.querySelector('.layout-slot[data-index="'+i+'"] video');
+    return v?.readyState>=2?{kind:"image",value:v}:null;
+  }
+  if(item.kind==="gif"){
+    let state=gifPreviews.get(item.url);
+    if(!state) {
+      const revision=proofRevision;
+      state={};gifPreviews.set(item.url,state);
+      prepareGifResource(item,true).then(resource=>{
+        if(revision===proofRevision){state.resource=resource;state.start=performance.now();}
+        else disposeMotionResources([resource]);
+      }).catch(()=>{});
+    }
+    if(state.resource) {
+      const r=state.resource;
+      let t=(time-state.start)/1000%r.total,j=0;
+      while(j<r.durations.length-1 && t>=r.durations[j]) t-=r.durations[j++];
+      renderRasterGifFrame(r,j);
+      return {kind:"image",value:r.canvas};
+    }
+  }
+  return {kind:"image",value:item.image};
+}
+function scheduleProof() {
+  if(proofTimer)return;
+  const preview=layoutElements.preview;
+  const step=time=>{
+    proofTimer=0;
+    const active=layoutElements.dialog.open && filteredScene();
+    let c=preview.querySelector(".filter-proof");
+    if(!active) {
+      c?.remove();preview.classList.remove("graded");
+      if(gifPreviews.size)stopProof();
+      return;
+    }
+    if(!c){
+      c=document.createElement("canvas");c.className="filter-proof";c.setAttribute("aria-hidden","true");preview.append(c);
+    }
+    c.hidden=comparing;
+    preview.classList.toggle("graded",!comparing);
+    if (comparing || layoutState.busy) return;
+    const sources=layoutState.items.map((item,i)=>previewSource(item,i,time));
+    const max=layoutHasMotion()?480:previewOnly?1080:720;
+    drawLayoutCanvas(c,sources,layoutState.items,max);
+    if(layoutHasMotion()) proofTimer=requestAnimationFrame(step);
+  };
+  proofTimer=requestAnimationFrame(step);
+}
+function bindCompare(preview) {
+  let timer,origin;
+  const stop=()=>{
+    clearTimeout(timer);origin=null;
+    if(comparing){comparing=false;byId("studioToast").classList.remove("visible");scheduleProof();}
+  };
+  preview.addEventListener("pointerdown",e=>{
+    if(tool!=="filters" || !filteredScene() || !e.isPrimary) {stop();return;}
+    origin={x:e.clientX,y:e.clientY};
+    timer=setTimeout(()=>{
+      comparing=true;scheduleProof();showLayoutToast("Original",30000);
+    },350);
+  });
+  preview.addEventListener("pointermove",e=>{if(origin && Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>6)stop();});
+  for(const event of ["pointerup","pointercancel","lostpointercapture","pointerleave"]) preview.addEventListener(event,stop);
+}
+
+let filterTarget="frame", filterTab="look", copiedLook, activeLookSlider, thumbKey="";
+const originalLook=()=>({name:"Original",amount:100,params:{}});
+function targetKey(){
+  if(filterTarget==="project")return [layoutState,"projectFilter"];
+  if(filterTarget==="background")return [layoutState,"backgroundFilter"];
+  return [selected(),filterTarget==="subject"?"cutFilter":"filter"];
+}
+function chosenLook(){
+  const [obj,key]=targetKey();
+  return obj?.[key]||originalLook();
+}
+function assignLook(f) {
+  const [obj,key]=targetKey();
+  if(obj)obj[key]=f;
+  scheduleProof();
+}
+function applyLook(f) {
+  if(layoutState.busy)return;
+  const before=snapshot();assignLook(f);commit(before);renderFilters();
+}
+function thumbSource(){
+  if(filterTarget==="background")return layoutState.background?.image;
+  if(filterTarget==="subject")return selected().cut?.image;
+  if(filterTarget==="project"){
+    const thumbnail=document.createElement("canvas");
+    const sources=layoutState.items.map((item,i)=>{
+      const value=item.image||layoutElements.preview.querySelector('.layout-slot[data-index="'+i+'"] video');
+      return value && (item.image||value.readyState>=2)?{kind:"image",value}:null;
+    });
+    drawLayoutCanvas(thumbnail,sources,layoutState.items,144,null);
+    return thumbnail;
+  }
+  return selected().image||layoutElements.preview.querySelector(".layout-slot.selected video");
+}
+function renderLookStrip() {
+  const row=byId("lookStrip");
+  const group=byId("lookGroup").value;
+  const key=[filterTarget,layoutState.selectedIndex,group,selected()?.url,selected()?.cut?.url,layoutState.background?.url,layoutState.template].join("/");
+  if(thumbKey!==key || !row.children.length) {
+    const image=thumbSource();
+    thumbKey=key;
+    row.replaceChildren();
+    const base=document.createElement("canvas");
+    base.width=106;base.height=76;
+    const ctx=base.getContext("2d");
+    if(image && (image.videoWidth||image.naturalWidth||image.width))drawLayoutCover(ctx,image,{x:0,y:0,width:106,height:76},null);
+    else {
+      const gradient=ctx.createLinearGradient(0,0,106,76);
+      ["#07091a","#ab3075","#efa569","#faf1c7"].forEach((c,i)=>gradient.addColorStop(i/3,c));
+      ctx.fillStyle=gradient;ctx.fillRect(0,0,106,76);
+    }
+    for(const look of looks){
+      if(group!=="All" && look.family && look.family!==group)continue;
+      const btn=document.createElement("button");btn.dataset.look=look.name;
+      const tile=base.cloneNode();tile.getContext("2d",{willReadFrequently:true}).drawImage(base,0,0);
+      grade(tile,{...look,amount:100});
+      const label=document.createElement("span");label.textContent=look.name;
+      btn.append(tile,label);row.append(btn);
+    }
+  }
+  const f=chosenLook();
+  for(const btn of row.children) {
+    const active=btn.dataset.look===f.name;
+    btn.classList.toggle("active",active);btn.setAttribute("aria-pressed",active);
+  }
+  byId("lookAmount").value=f.amount;
+  byId("lookValue").value=f.amount+"%";
+  revealActive(row);
+}
+function renderFilters() {
+  if(!selected())return;
+  const options=layoutState.items.map((item,i)=>[i===layoutState.selectedIndex?"frame":"frame-"+i,"Frame "+(i+1)]);
+  options.push(["project","Project"]);
+  if(layoutState.background)options.push(["background","Background"]);
+  if(selected().cut)options.push(["subject","Cutout"]);
+  if(!options.some(([v])=>v===filterTarget))filterTarget="frame";
+  frameOverlay();
+  const scope=byId("filterScope");
+  scope.replaceChildren(...options.map(([v,name])=>new Option(name,v)));
+  scope.value=filterTarget;
+  layoutElements.gestureHint.textContent="Hold photo for original";
+  for (const [key,btn] of [["look","Looks"],["tune","Tune"],["more","More"]]) {
+    byId(key+"Panel").hidden=filterTab!==key;
+    byId("filter"+btn).setAttribute("aria-pressed",filterTab===key);
+  }
+  if(filterTab==="look")renderLookStrip();
+  if(filterTab==="tune")renderTune();
+  if(filterTab==="more"){
+    const list=localList("looks");
+    byId("savedLooks").replaceChildren(...(list.length?list.map((l,i)=>new Option(l.name,i)):[new Option("No saved presets","")]));
+    byId("useLook").disabled=byId("deleteLook").disabled=!list.length;
+    byId("pasteLook").disabled=!copiedLook;
+  }
+}
+function renderTune(){
+  const f=chosenLook(), key=byId("tuneKey").value;
+  const slider=byId("tuneAmount");slider.min=positive.has(key)?0:-100;
+  slider.value=f.params[key]||0;
+  byId("tuneLabel").textContent=controls[key];
+  byId("tuneValue").value=slider.value;
+  byId("duoToggle").setAttribute("aria-pressed",!!f.params.duo);
+  byId("duoLow").value=f.params.low||"#080808";byId("duoHigh").value=f.params.high||"#ffe9c3";
+}
+function tuned(params){
+  const f=chosenLook();
+  return {...f,name:"Custom",params:{...f.params,...params}};
+}
+byId("lookGroup").replaceChildren(...["All",...new Set(looks.map(l=>l.family).filter(Boolean))].map(name=>new Option(name,name)));
+byId("tuneKey").replaceChildren(...Object.entries(controls).map(([key,label])=>new Option(label,key)));
+byId("filterScope").onchange=e=>{
+  const value=e.target.value;
+  if(value.startsWith("frame-")){
+    filterTarget="frame";
+    setLayoutSelection(Number(value.slice(6)));
+  } else {filterTarget=value;renderFilters();}
+};
+byId("lookGroup").onchange=renderLookStrip;
+byId("tuneKey").onchange=renderTune;
+byId("filterLooks").onclick=()=>{filterTab="look";renderFilters();};
+byId("filterTune").onclick=()=>{filterTab="tune";renderFilters();};
+byId("filterMore").onclick=()=>{filterTab="more";renderFilters();};
+byId("lookStrip").onclick=e=>{
+  const name=e.target.closest("button")?.dataset.look;
+  const look=looks.find(l=>l.name===name);
+  if(look)applyLook({...look,amount:100});
+};
+for(const id of ["lookAmount","tuneAmount","duoHigh","duoLow"]){
+  const input=byId(id);
+  input.oninput=()=>{
+    if(layoutState.busy)return;
+    activeLookSlider ||= snapshot();
+    if(id==="lookAmount") {
+      assignLook({...chosenLook(),amount:Number(input.value)});
+      byId("lookValue").value=input.value+"%";
+    } else {
+      const params=id==="tuneAmount"?{[byId("tuneKey").value]:Number(input.value)}:{duo:true,[id==="duoLow"?"low":"high"]:input.value};
+      assignLook(tuned(params));renderTune();
+    }
+  };
+  input.onchange=input.onblur=()=>{if(activeLookSlider)commit(activeLookSlider);activeLookSlider=null;};
+}
+byId("duoToggle").onclick=()=>applyLook(tuned({duo:!chosenLook().params.duo}));
+byId("copyLook").onclick=()=>{copiedLook=chosenLook();renderFilters();showLayoutToast("Copied. Select another frame and tap Paste.");};
+byId("pasteLook").onclick=()=>{if(copiedLook)applyLook(copiedLook);};
+byId("resetLook").onclick=()=>applyLook(null);
+byId("saveLook").onclick=()=>{
+  const f=chosenLook(),name=prompt("Name your filter preset",f.name)?.trim();
+  if(name&&storeLocal("looks",[{...f,name:name.slice(0,35)},...localList("looks")]))renderFilters();
+};
+byId("useLook").onclick=()=>applyLook(localList("looks")[byId("savedLooks").value]);
+byId("deleteLook").onclick=()=>{
+  const list=localList("looks"),index=byId("savedLooks").value;
+  if(list[index] && confirm("Delete “"+list[index].name+"”?")){list.splice(index,1);storeLocal("looks",list);renderFilters();}
+};
+
 const ui = layoutElements;
+bindFrameGestures(ui.preview);
+bindCompare(ui.preview);
 ui.inputEmpty.onchange = e => addLayoutFiles(e.target.files,true);
 ui.inputAdd.onchange = e => addLayoutFiles(e.target.files);
 ui.addMedia.onclick = byId("emptyStudio").onclick = () => ui.inputAdd.click();
@@ -1812,6 +2312,7 @@ ui.dialog.onclose = () => {
   byId("resumeStudio").hidden = !layoutState.items.length;
   ui.preview.replaceChildren();
   ui.mediaTray.replaceChildren();
+  stopProof(); clearGrades();
 };
 byId("studioUndo").onclick = () => travel(undoStack,redoStack);
 byId("studioRedo").onclick = () => travel(redoStack,undoStack);
@@ -1867,6 +2368,7 @@ function refreshTears() {
   if (!reveal.length) current?.remove();
   else if (!current) appendPreviewDecor(ui.preview,reveal,layoutState.color);
   renderTearControls();
+  scheduleProof();
 }
 function changeTears(values) {
   if (layoutState.busy || previewOnly) return;
@@ -2024,6 +2526,7 @@ ui.categoryOptions.onclick = e => {
 ui.templateOptions.onclick = e => {
   const id = e.target.closest("[data-layout-template]")?.dataset.layoutTemplate;
   if (!id || layoutState.template === id) return;
+  if(id.startsWith("saved-")) return applySaved(id);
   if (id !== "free" && layoutState.items.length > TEMPLATE_LIMIT) {
     showLayoutToast("Templates fit up to six layers. Remove layers or keep using Freeform.");
     return;
@@ -2031,7 +2534,7 @@ ui.templateOptions.onclick = e => {
   change(() => {
     cropping = false;
     if (id === "free") enterFreeform();
-    else layoutState.template = id;
+    else {layoutState.frames=null;layoutState.template=id;}
   });
 };
 ui.formatOptions.onclick = e => {
@@ -2059,7 +2562,7 @@ ui.backgroundInput.onchange = async e => {
 };
 
 for (const input of ui.dialog.querySelectorAll("input[type=range]")) {
-  if (["tearWidth","tearRoughness"].includes(input.id)) continue;
+  if (!["layoutZoomRange","layoutXRange","layoutYRange","layoutOpacityRange"].includes(input.id)) continue;
   let before;
   input.oninput = () => {
     const item = selected();
@@ -2073,12 +2576,14 @@ for (const input of ui.dialog.querySelectorAll("input[type=range]")) {
       if (input === ui.xRange) item.angle = value;
       if (input === ui.yRange) item.cy = value/100;
       positionSlot(el,getLayoutPlan("free",layoutState.items.length).slots[layoutState.selectedIndex]);
+      if(filteredScene()) frameOverlay();
     } else {
       if (input === ui.zoomRange) item.zoom = value/100;
       if (input === ui.xRange) item.positionX = value;
       if (input === ui.yRange) item.positionY = value;
     }
     updateMedia(el,item);
+    scheduleProof();
     ui.exportButton.disabled = !layoutState.items.some(i => !i.hidden && i.opacity !== 0);
     renderCropEditor();
   };
@@ -2109,14 +2614,16 @@ ui.moveRight.onclick = () => moveLayer(1);
 byId("lockLayer").onclick = () => change(() => { selected().locked = !selected().locked; });
 byId("hideLayer").onclick = () => change(() => { selected().hidden = !selected().hidden; });
 byId("removeLayer").onclick = () => change(() => {
+  if (layoutState.frames) layoutState.frames=layoutState.frames.filter((_,i)=>i!==layoutState.selectedIndex);
   layoutState.items.splice(layoutState.selectedIndex,1);
+  if (!layoutState.items.length) layoutState.frames=null;
   layoutState.selectedIndex = Math.min(layoutState.selectedIndex,layoutState.items.length-1);
   cropping = false;
 });
 byId("copyLayer").onclick = () => {
   if (!canAdd(selected().kind,layoutState.items)) return showLayoutToast("Up to 8 layers, 2 videos and 3 GIFs.");
   change(() => {
-    if (!isFree() && layoutState.items.length >= TEMPLATE_LIMIT) enterFreeform();
+    if (!isFree() && (layoutState.frames || layoutState.items.length >= TEMPLATE_LIMIT)) enterFreeform();
     const copy = { ...selected(), locked:false, hidden:false };
     if (isFree() && copy.tearIndex!==undefined) {
       copy.tearIndex=Math.max(...layoutState.items.map(i=>i.tearIndex??0))+1;
