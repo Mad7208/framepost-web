@@ -11,6 +11,11 @@ const MAX_PHOTOS = 20;
 const MAX_VIDEO_SECONDS = 5 * 60;
 const FALLBACK_VIDEO_FRAME_RATE = 30;
 const MAX_GIF_SECONDS = 8;
+const VIDEO_BLUR_PRESETS = {
+  soft: { strength: 20, shade: 0.20 },
+  smooth: { strength: 50, shade: 0.36 },
+  cinematic: { strength: 90, shade: 0.50 }
+};
 
 const state = {
   photos: [],
@@ -21,6 +26,7 @@ const state = {
   format: "portrait",
   backdrop: "blur",
   shade: 0.36,
+  videoBlur: { ...VIDEO_BLUR_PRESETS.smooth },
   busy: false,
   cancelExport: false,
   deferredInstallPrompt: null,
@@ -57,6 +63,10 @@ const elements = {
   shadeControl: document.querySelector("#shadeControl"),
   shadeRange: document.querySelector("#shadeRange"),
   shadeValue: document.querySelector("#shadeValue"),
+  videoBlurControls: document.querySelector("#videoBlurControls"),
+  blurPresets: document.querySelector("#blurPresets"),
+  blurRange: document.querySelector("#blurRange"),
+  blurValue: document.querySelector("#blurValue"),
   pixelSize: document.querySelector("#pixelSize"),
   shareAllButton: document.querySelector("#shareAllButton"),
   shareAllLabel: document.querySelector("#shareAllLabel"),
@@ -129,6 +139,7 @@ function setBusy(isBusy, message = "Working…") {
   elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.gifControls.querySelectorAll("button, input").forEach((control) => { control.disabled = isBusy; });
   elements.shadeRange.disabled = isBusy;
+  elements.videoBlurControls.querySelectorAll("button, input").forEach(control => { control.disabled = isBusy; });
   if (isBusy) {
     showToast(message, 10000);
     elements.toast.dataset.busy = "true";
@@ -166,6 +177,7 @@ function updateLayout() {
   elements.thumbnails.hidden = movingMediaMode;
   elements.videoControls.hidden = !movingMediaMode;
   elements.videoHint.hidden = !videoMode;
+  syncBackdropControls();
   elements.gifHint.hidden = !gifMode;
   elements.gifControls.hidden = !gifMode;
   elements.saveCurrentButton.hidden = movingMediaMode;
@@ -332,7 +344,6 @@ async function loadVideoFile(fileList, purpose = "video") {
     }
     selectOption(elements.formatOptions, ".segment", state.format, "format");
     selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
-    elements.shadeControl.hidden = true;
     mediaInputs.forEach((input) => { input.value = ""; });
     updateLayout();
     schedulePreview();
@@ -372,8 +383,8 @@ function buildThumbnails() {
 
 function getSourceDimensions(source) {
   return {
-    width: source.videoWidth || source.naturalWidth || source.width,
-    height: source.videoHeight || source.naturalHeight || source.height
+    width: source.displayWidth || source.videoWidth || source.naturalWidth || source.width,
+    height: source.displayHeight || source.videoHeight || source.naturalHeight || source.height
   };
 }
 
@@ -395,24 +406,119 @@ function getFitRect(source, width, height) {
   return { x: (width - drawWidth) / 2, y: (height - drawHeight) / 2, width: drawWidth, height: drawHeight };
 }
 
-function drawBlurredBackdrop(ctx, source, width, height, targetCanvas) {
-  const sampleWidth = Math.min(180, width);
-  const sampleHeight = Math.max(1, Math.round(sampleWidth * height / width));
-  const buffer = targetCanvas._framePostBlurBuffer || document.createElement("canvas");
-  targetCanvas._framePostBlurBuffer = buffer;
-  if (buffer.width !== sampleWidth || buffer.height !== sampleHeight) {
-    buffer.width = sampleWidth;
-    buffer.height = sampleHeight;
+function backdropBuffer(canvas, width, height, readPixels = false) {
+  const buffer = canvas._framePostBlurBuffer ||= document.createElement("canvas");
+  if (buffer.width !== width || buffer.height !== height) {
+    buffer.width = width;
+    buffer.height = height;
   }
-  const bufferContext = buffer.getContext("2d", { alpha: false });
-  const cover = getCoverRect(source, sampleWidth, sampleHeight, 4);
-  bufferContext.clearRect(0, 0, sampleWidth, sampleHeight);
-  bufferContext.drawImage(source, cover.x, cover.y, cover.width, cover.height);
-  const bleed = Math.max(14, Math.round(width * 0.035));
+  const ctx = buffer.getContext("2d", { alpha: false, willReadFrequently: readPixels });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  return ctx;
+}
+
+// A property check alone misses browsers which accept filter but ignore it.
+let nativeBlur;
+function supportsCanvasBlur() {
+  if (nativeBlur !== undefined) return nativeBlur;
+  nativeBlur = false;
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 9;
+    const ctx = probe.getContext("2d", { willReadFrequently: true });
+    if (!("filter" in ctx)) return false;
+    ctx.filter = "blur(1px)";
+    ctx.fillRect(3, 3, 3, 3);
+    nativeBlur = ctx.getImageData(2, 4, 1, 1).data[3] > 0;
+  } catch { /* Fall back to the separable blur. */ }
+  return nativeBlur;
+}
+
+// Sliding windows keep the cost independent of radius. Transpose while writing
+// so a second identical pass processes the columns with contiguous reads.
+function blurRows(src, dest, width, height, radius) {
+  const weight = 1 / (2 * radius + 1);
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4;
+    let r = src[row] * (radius + 1);
+    let g = src[row + 1] * (radius + 1);
+    let b = src[row + 2] * (radius + 1);
+    for (let i = row + 4; i <= row + radius * 4; i += 4) {
+      r += src[i]; g += src[i + 1]; b += src[i + 2];
+    }
+    for (let x = 0, out = y * 4; x < width; x++, out += height * 4) {
+      dest[out] = r * weight;
+      dest[out + 1] = g * weight;
+      dest[out + 2] = b * weight;
+      const add = row + Math.min(width - 1, x + radius + 1) * 4;
+      const sub = row + Math.max(0, x - radius) * 4;
+      r += src[add] - src[sub];
+      g += src[add + 1] - src[sub + 1];
+      b += src[add + 2] - src[sub + 2];
+    }
+  }
+}
+
+function portableBlur(ctx, sigma) {
+  const canvas = ctx.canvas;
+  const { width, height } = canvas;
+  const pixels = ctx.getImageData(0, 0, width, height);
+  if (canvas._blurScratch?.length !== pixels.data.length) {
+    canvas._blurScratch = new Uint8ClampedArray(pixels.data.length);
+  }
+  // Three box blurs approximate a Gaussian. Each box has variance r(r+1)/3.
+  const fine = Math.sqrt(sigma * sigma + 0.25) - 0.5;
+  for (let pass = 0; pass < 3; pass++) {
+    const radius = Math.min(width - 1, height - 1, Math.round(fine + (pass - 1) / 3));
+    if (!radius) continue;
+    blurRows(pixels.data, canvas._blurScratch, width, height, radius);
+    blurRows(canvas._blurScratch, pixels.data, height, width, radius);
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
+
+function drawVideoBlur(ctx, source, draw, strength) {
+  const { width, height } = ctx.canvas;
+  const sigma = width * (0.005 + 0.0005 * strength);
+  // Render beyond every edge so the filter never mixes in transparent black.
+  const pad = Math.ceil(3 * sigma);
+  const native = supportsCanvasBlur();
+  // Native filtering works at the final resolution. The pixel fallback samples
+  // at half size, still several pixels per blur radius even at minimum strength.
+  const scale = native ? 1 : 0.5;
+  const buffer = backdropBuffer(ctx.canvas, Math.ceil((width + 2 * pad) * scale),
+    Math.ceil((height + 2 * pad) * scale), !native);
+  const cover = getCoverRect(source, buffer.canvas.width, buffer.canvas.height);
+  draw(buffer, cover.x, cover.y, cover.width, cover.height);
   ctx.save();
-  ctx.filter = `blur(${Math.max(10, Math.round(width * 0.016))}px)`;
-  ctx.drawImage(buffer, -bleed, -bleed, width + bleed * 2, height + bleed * 2);
+  if (native) ctx.filter = `blur(${sigma}px)`;
+  else portableBlur(buffer, sigma * scale);
+  ctx.drawImage(buffer.canvas, -pad, -pad, width + 2 * pad, height + 2 * pad);
   ctx.restore();
+}
+
+function drawBlurredBackdrop(ctx, source, draw, settings) {
+  const { width, height } = ctx.canvas;
+  if (settings.mode === "video") {
+    drawVideoBlur(ctx, source, draw, settings.videoBlur.strength);
+  } else {
+    // Keep photo and GIF framing unchanged.
+    const w = Math.min(180, width);
+    const h = Math.max(1, Math.round(w * height / width));
+    const buffer = backdropBuffer(ctx.canvas, w, h);
+    const cover = getCoverRect(source, w, h, 4);
+    buffer.clearRect(0, 0, w, h);
+    draw(buffer, cover.x, cover.y, cover.width, cover.height);
+    const bleed = Math.max(14, Math.round(width * 0.035));
+    ctx.save();
+    ctx.filter = `blur(${Math.max(10, Math.round(width * 0.016))}px)`;
+    ctx.drawImage(buffer.canvas, -bleed, -bleed, width + bleed * 2, height + bleed * 2);
+    ctx.restore();
+  }
+  const shade = settings.mode === "video" ? settings.videoBlur.shade : settings.shade;
+  ctx.fillStyle = `rgba(0, 0, 0, ${shade})`;
+  ctx.fillRect(0, 0, width, height);
 }
 
 function getPreviewSize(format) {
@@ -425,6 +531,17 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
   const output = fullSize ? format : getPreviewSize(format);
   const source = item.kind === "photo" ? item.image : item.video;
   if (!source || (item.kind === "video" && source.readyState < 2)) return targetCanvas;
+  return renderFrame(source, targetCanvas, output, settings,
+    (ctx, x, y, w, h) => ctx.drawImage(source, x, y, w, h));
+}
+
+function renderVideoSample(sample, targetCanvas, settings, outputSize = null) {
+  return renderFrame(sample, targetCanvas, outputSize || FORMATS[settings.format], settings,
+    (ctx, x, y, w, h) => sample.draw(ctx, x, y, w, h));
+}
+
+// Keep the DOM preview, compatibility recording and decoded export frames aligned.
+function renderFrame(source, targetCanvas, output, settings, draw) {
   if (targetCanvas.width !== output.width || targetCanvas.height !== output.height) {
     targetCanvas.width = output.width;
     targetCanvas.height = output.height;
@@ -435,14 +552,12 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
 
   if (settings.backdrop === "fill") {
     const cover = getCoverRect(source, output.width, output.height);
-    ctx.drawImage(source, cover.x, cover.y, cover.width, cover.height);
+    draw(ctx, cover.x, cover.y, cover.width, cover.height);
     return targetCanvas;
   }
 
   if (settings.backdrop === "blur") {
-    drawBlurredBackdrop(ctx, source, output.width, output.height, targetCanvas);
-    ctx.fillStyle = `rgba(0, 0, 0, ${settings.shade})`;
-    ctx.fillRect(0, 0, output.width, output.height);
+    drawBlurredBackdrop(ctx, source, draw, settings);
   } else {
     ctx.fillStyle = settings.backdrop === "white" ? "#ffffff" : "#000000";
     ctx.fillRect(0, 0, output.width, output.height);
@@ -453,59 +568,7 @@ function renderItem(item, targetCanvas = elements.canvas, fullSize = false, sett
   ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
   ctx.shadowBlur = Math.max(10, output.width * 0.022);
   ctx.shadowOffsetY = Math.max(4, output.width * 0.009);
-  ctx.drawImage(source, fit.x, fit.y, fit.width, fit.height);
-  ctx.restore();
-  return targetCanvas;
-}
-
-function renderVideoSample(sample, targetCanvas, settings, outputSize = null) {
-  const format = outputSize || FORMATS[settings.format];
-  if (targetCanvas.width !== format.width || targetCanvas.height !== format.height) {
-    targetCanvas.width = format.width;
-    targetCanvas.height = format.height;
-  }
-  const ctx = targetCanvas.getContext("2d", { alpha: false });
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  const sourceSize = { width: sample.displayWidth, height: sample.displayHeight };
-
-  if (settings.backdrop === "fill") {
-    const cover = getCoverRect(sourceSize, format.width, format.height);
-    sample.draw(ctx, cover.x, cover.y, cover.width, cover.height);
-    return targetCanvas;
-  }
-
-  if (settings.backdrop === "blur") {
-    const sampleWidth = Math.min(180, format.width);
-    const sampleHeight = Math.max(1, Math.round(sampleWidth * format.height / format.width));
-    const buffer = targetCanvas._framePostBlurBuffer || document.createElement("canvas");
-    targetCanvas._framePostBlurBuffer = buffer;
-    if (buffer.width !== sampleWidth || buffer.height !== sampleHeight) {
-      buffer.width = sampleWidth;
-      buffer.height = sampleHeight;
-    }
-    const bufferContext = buffer.getContext("2d", { alpha: false });
-    const cover = getCoverRect(sourceSize, sampleWidth, sampleHeight, 4);
-    bufferContext.clearRect(0, 0, sampleWidth, sampleHeight);
-    sample.draw(bufferContext, cover.x, cover.y, cover.width, cover.height);
-    const bleed = Math.max(14, Math.round(format.width * 0.035));
-    ctx.save();
-    ctx.filter = `blur(${Math.max(10, Math.round(format.width * 0.016))}px)`;
-    ctx.drawImage(buffer, -bleed, -bleed, format.width + bleed * 2, format.height + bleed * 2);
-    ctx.restore();
-    ctx.fillStyle = `rgba(0, 0, 0, ${settings.shade})`;
-    ctx.fillRect(0, 0, format.width, format.height);
-  } else {
-    ctx.fillStyle = settings.backdrop === "white" ? "#ffffff" : "#000000";
-    ctx.fillRect(0, 0, format.width, format.height);
-  }
-
-  const fit = getFitRect(sourceSize, format.width, format.height);
-  ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
-  ctx.shadowBlur = Math.max(10, format.width * 0.022);
-  ctx.shadowOffsetY = Math.max(4, format.width * 0.009);
-  sample.draw(ctx, fit.x, fit.y, fit.width, fit.height);
+  draw(ctx, fit.x, fit.y, fit.width, fit.height);
   ctx.restore();
   return targetCanvas;
 }
@@ -714,8 +777,16 @@ function supportedVideoMimeType() {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
 }
 
-function createMediaRecorder(stream, mimeType, frameRate) {
-  const videoBitsPerSecond = frameRate >= 60 ? 12_000_000 : 8_000_000;
+function videoBitrate(frameRate, backdrop) {
+  if (backdrop === "blur") return frameRate >= 50 ? 22_000_000 : 14_000_000;
+  return frameRate >= 50 ? 12_000_000 : 8_000_000;
+}
+
+function videoSettings() {
+  return { mode: "video", format: state.format, backdrop: state.backdrop, videoBlur: { ...state.videoBlur } };
+}
+
+function createMediaRecorder(stream, mimeType, videoBitsPerSecond) {
   const options = [
     { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192_000 },
     { mimeType },
@@ -752,7 +823,7 @@ function updateExportProgress(video) {
 }
 
 async function makeRealtimeVideoOutput(item, sourceFrameRate = FALLBACK_VIDEO_FRAME_RATE) {
-  const snapshot = { format: state.format, backdrop: state.backdrop, shade: state.shade, frameRate: sourceFrameRate };
+  const snapshot = { ...videoSettings(), frameRate: sourceFrameRate };
   const audioGraph = ensureAudioGraph(item);
   setAudioMonitor(audioGraph, false);
   const resumePromise = audioGraph.context.resume();
@@ -768,7 +839,7 @@ async function makeRealtimeVideoOutput(item, sourceFrameRate = FALLBACK_VIDEO_FR
     ...audioGraph.destination.stream.getAudioTracks()
   ]);
   const requestedMime = supportedVideoMimeType();
-  const recorder = createMediaRecorder(outputStream, requestedMime, snapshot.frameRate);
+  const recorder = createMediaRecorder(outputStream, requestedMime, videoBitrate(snapshot.frameRate, snapshot.backdrop));
   const chunks = [];
   let recorderFailure = null;
   let drawing = true;
@@ -868,11 +939,7 @@ async function makePreciseVideoOutput(item) {
     Output,
     Quality
   } = await getMediabunny();
-  const snapshot = {
-    format: state.format,
-    backdrop: state.backdrop,
-    shade: state.shade
-  };
+  const snapshot = videoSettings();
   const format = FORMATS[snapshot.format];
   const processingCanvas = document.createElement("canvas");
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(item.file) });
@@ -891,7 +958,7 @@ async function makePreciseVideoOutput(item) {
     tracks: "primary",
     video: {
       codec: "avc",
-      quality: new Quality({ bitrate: sourceFrameRate >= 50 ? 12_000_000 : 8_000_000 }),
+      quality: new Quality({ bitrate: videoBitrate(sourceFrameRate, snapshot.backdrop) }),
       hardwareAcceleration: "prefer-hardware",
       keyFrameInterval: 2,
       forceTranscode: true,
@@ -1127,7 +1194,6 @@ function clearMedia() {
   state.gifEnd = 1;
   selectOption(elements.formatOptions, ".segment", state.format, "format");
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
-  elements.shadeControl.hidden = false;
   elements.thumbnails.replaceChildren();
   context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
   updateLayout();
@@ -1151,13 +1217,47 @@ elements.backdropOptions.addEventListener("click", (event) => {
   if (!button || state.busy) return;
   state.backdrop = button.dataset.backdrop;
   selectOption(elements.backdropOptions, ".backdrop-option", state.backdrop, "backdrop");
+  syncBackdropControls();
+  schedulePreview();
+});
+
+function syncBackdropControls() {
+  const isVideo = state.mode === "video";
+  elements.workspace.classList.toggle("editing-video-blur", isVideo && state.backdrop === "blur");
   elements.shadeControl.hidden = state.backdrop !== "blur";
+  elements.videoBlurControls.hidden = !isVideo;
+  elements.shadeRange.value = Math.round(100 * (isVideo ? state.videoBlur.shade : state.shade));
+  elements.shadeValue.value = `${elements.shadeRange.value}%`;
+  if (!isVideo) return;
+  const { strength, shade } = state.videoBlur;
+  elements.blurRange.value = strength;
+  elements.blurValue.value = `${strength}%`;
+  for (const button of elements.blurPresets.querySelectorAll("[data-blur]")) {
+    const preset = VIDEO_BLUR_PRESETS[button.dataset.blur];
+    const active = preset.strength === strength && preset.shade === shade;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+
+elements.blurPresets.addEventListener("click", event => {
+  const button = event.target.closest("[data-blur]");
+  if (!button || state.busy) return;
+  state.videoBlur = { ...VIDEO_BLUR_PRESETS[button.dataset.blur] };
+  syncBackdropControls();
+  schedulePreview();
+});
+
+elements.blurRange.addEventListener("input", () => {
+  state.videoBlur.strength = Number(elements.blurRange.value);
+  syncBackdropControls();
   schedulePreview();
 });
 
 elements.shadeRange.addEventListener("input", () => {
-  state.shade = Number(elements.shadeRange.value) / 100;
-  elements.shadeValue.value = `${elements.shadeRange.value}%`;
+  const settings = state.mode === "video" ? state.videoBlur : state;
+  settings.shade = Number(elements.shadeRange.value) / 100;
+  syncBackdropControls();
   schedulePreview();
 });
 

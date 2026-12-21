@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=19" />
+    <link rel="stylesheet" href="styles.css?v=20" />
     <title>FramePost</title>
   </head>
   <body>
@@ -118,6 +118,15 @@
             </div>
 
             <div class="shade-control" id="shadeControl">
+              <div id="videoBlurControls" hidden>
+                <div class="segmented blur-presets" id="blurPresets" role="group" aria-label="Video blur presets">
+                  <button class="segment" type="button" data-blur="soft" aria-pressed="false">Soft</button>
+                  <button class="segment active" type="button" data-blur="smooth" aria-pressed="true">Smooth</button>
+                  <button class="segment" type="button" data-blur="cinematic" aria-pressed="false">Cinematic</button>
+                </div>
+                <label for="blurRange"><span>Blur strength</span><output id="blurValue" for="blurRange">50%</output></label>
+                <input id="blurRange" type="range" min="1" max="100" value="50" />
+              </div>
               <label for="shadeRange"><span>Backdrop shade</span><output id="shadeValue">36%</output></label>
               <input id="shadeRange" type="range" min="0" max="70" value="36" />
             </div>
@@ -482,7 +491,7 @@
       </div>
     </dialog>
 
-    <script src="app.js" defer></script>
+    <script src="app.js?v=20" defer></script>
     <script src="layout-studio.js?v=19" type="module"></script>
   </body>
 </html>

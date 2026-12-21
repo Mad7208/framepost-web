@@ -23,6 +23,8 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Exact 1080 px Instagram post, square, landscape, and story formats
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
+- For a full landscape clip inside a portrait video, select **Blur**. Choose Soft, Smooth (default), or Cinematic, then adjust blur strength and backdrop shade independently. The foreground is drawn separately and stays sharp.
+- Video blur uses output-resolution filtering where available and a three-pass approximation at half resolution otherwise. Blurred exports target 14 Mbps below 50 fps and 22 Mbps at 50 fps and above. Actual bitrate depends on the clip and browser. Processing can take longer and files can be larger.
 - Preserves the video's audio and exports MP4 on Safari
 - Frame-accurate hardware WebCodecs export that preserves the source frame rate and timing
 - On-device, frame-by-frame video encoding with progress and cancellation
