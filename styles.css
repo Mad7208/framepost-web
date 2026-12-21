@@ -236,6 +236,7 @@ button { color: inherit; }
 .play-button .pause-shape { display: none; fill: none; }
 .play-button.playing .play-shape { display: none; }
 .play-button.playing .pause-shape { display: block; }
+.video-controls.jpeg-preview { grid-template-columns: minmax(0, 1fr) auto; }
 .video-controls input[type="range"] { min-width: 0; }
 .video-controls output { min-width: 78px; color: var(--muted); font-size: .7rem; font-variant-numeric: tabular-nums; text-align: right; }
 

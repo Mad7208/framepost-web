@@ -31,6 +31,7 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Use **Share Video** to open the iPhone share sheet or **Download** to save a copy in Files.
 - Frame-accurate hardware WebCodecs export that preserves the source frame rate and timing
 - On-device, frame-by-frame video encoding with progress and cancellation
+- QuickTime Motion JPEG (the `jpeg` tag) in the single-video editor. FramePost reads each JPEG directly from its MOV sample and uses the file’s timestamps. If native playback is unavailable, drag the time slider to preview individual frames.
 - Robust iPhone screen-recording detection, including MOV files without a MIME type
 - Muted decode warmup for screen recordings that otherwise stall in iOS Safari
 - Fill crop plus blurred, black, and white framing options

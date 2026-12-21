@@ -248,7 +248,7 @@ async function decodePhoto(file) {
   }
 }
 
-async function decodeVideo(file) {
+async function decodeVideo(file, purpose) {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.className = "source-video";
@@ -275,12 +275,19 @@ async function decodeVideo(file) {
     video.muted = false;
     video.defaultMuted = false;
     video.removeAttribute("muted");
-    const item = { id: makeId(), kind: "video", file, url, video };
+    const item = { id: makeId(), kind: "video", file, url, video, duration: video.duration };
     wireVideoPreview(item);
     return item;
   } catch (error) {
+    video.pause();
     video.remove();
+    video.removeAttribute("src");
+    video.load();
     URL.revokeObjectURL(url);
+    if (purpose === "video") {
+      const jpeg = await openJpegPreview(file);
+      if (jpeg) return { id: makeId(), kind: "video", file, video, jpeg, duration: jpeg.duration };
+    }
     throw error;
   }
 }
@@ -340,7 +347,7 @@ async function loadVideoFile(fileList, purpose = "video") {
   setBusy(true, "Opening video…");
   elements.videoIssue.hidden = true;
   try {
-    const nextVideo = await decodeVideo(file);
+    const nextVideo = await decodeVideo(file, purpose);
     cleanupVideo(state.video);
     state.video = nextVideo;
     state.videoPurpose = purpose;
@@ -620,6 +627,7 @@ function getPreviewSize(format) {
 function renderItem(item, targetCanvas = elements.canvas, fullSize = false, settings = state) {
   const format = FORMATS[settings.format];
   const output = fullSize ? format : getPreviewSize(format);
+  if (item.jpeg) return renderJpeg(item.jpeg.bitmap, item.jpeg, targetCanvas, output, settings);
   const source = item.kind === "photo" ? item.image : item.video;
   if (!source || (item.kind === "video" && source.readyState < 2)) return targetCanvas;
   return renderFrame(source, targetCanvas, output, settings,
@@ -694,6 +702,15 @@ function formatTime(seconds) {
 function syncVideoControls() {
   const video = state.video?.video;
   if (!video) return;
+  const jpeg = state.video.jpeg;
+  elements.playPauseButton.hidden = !!jpeg;
+  elements.videoControls.classList.toggle("jpeg-preview", !!jpeg);
+  if (jpeg) {
+    elements.videoSeek.max = String(jpeg.duration);
+    elements.videoSeek.value = String(jpeg.time);
+    elements.videoTime.value = `${formatTime(jpeg.time)} / ${formatTime(jpeg.duration)}`;
+    return;
+  }
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   elements.videoSeek.max = String(duration || 1);
   elements.videoSeek.value = String(Math.min(video.currentTime || 0, duration || 1));
@@ -908,8 +925,94 @@ function verifyCount(frames, count) {
 async function describeTrack(track) {
   if (!track) return "none";
   const tag = await track.getInternalCodecId();
+  if (track.isVideoTrack() && await isJpegTrack(track)) return "Motion JPEG / " + tag;
   const codec = await track.getCodec();
   return [codec || "unknown", typeof tag === "string" ? tag.slice(0, 32) : ""].filter(Boolean).join(" / ");
+}
+
+// QuickTime's "jpeg" entry contains one independent JPEG per video sample.
+// Use the packet timestamp from the MOV table. A paused player can report
+// the requested seek time instead of the timestamp of the displayed image.
+async function isJpegTrack(track) {
+  return track && String(await track.getInternalCodecId()).toLowerCase() === "jpeg";
+}
+
+async function jpegReader(track) {
+  const { EncodedPacketSink } = await getMediabunny();
+  return {
+    sink: new EncodedPacketSink(track),
+    width: await track.getDisplayWidth(), height: await track.getDisplayHeight(),
+    codedWidth: await track.getCodedWidth(), codedHeight: await track.getCodedHeight(),
+    rotation: await track.getRotation(), flip: await track.getFlip()
+  };
+}
+
+async function decodeJpegPacket(packet, jpeg) {
+  if (!packet?.data?.length) throw new Error("Missing Motion JPEG data.");
+  const blob = new Blob([packet.data], { type: "image/jpeg" });
+  const bitmap = await createImageBitmap(blob);
+  if (bitmap.width !== jpeg.codedWidth || bitmap.height !== jpeg.codedHeight) {
+    bitmap.close();
+    throw new Error("JPEG dimensions don’t match the video track.");
+  }
+  return bitmap;
+}
+
+function renderJpeg(bitmap, jpeg, canvas, size, settings) {
+  const swap = jpeg.rotation % 180 !== 0;
+  return renderFrame(jpeg, canvas, size, settings, (ctx, x, y, w, h) => {
+    ctx.save();
+    try {
+      ctx.translate(x + w / 2, y + h / 2);
+      if (jpeg.flip) ctx.scale(-1, 1);
+      ctx.rotate(jpeg.rotation * Math.PI / 180);
+      const width = swap ? h : w, height = swap ? w : h;
+      ctx.drawImage(bitmap, -width / 2, -height / 2, width, height);
+    } finally { ctx.restore(); }
+  });
+}
+
+// Keep native playback when available. Otherwise let the user scrub the
+// JPEG track directly, even when the native player only recognizes audio.
+async function openJpegPreview(file) {
+  const { ALL_FORMATS, BlobSource, Input } = await getMediabunny();
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+  let keep = false;
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!(await isJpegTrack(track))) return null;
+    const jpeg = await jpegReader(track);
+    const duration = await track.computeDuration();
+    const bitmap = await decodeJpegPacket(await jpeg.sink.getFirstPacket(), jpeg);
+    keep = true;
+    return { ...jpeg, bitmap, input, duration, time: 0 };
+  } finally {
+    if (!keep) input.dispose();
+  }
+}
+
+async function seekJpegPreview(jpeg, time) {
+  jpeg.time = time;
+  syncVideoControls();
+  if (jpeg.seeking) return;
+  jpeg.seeking = true;
+  try {
+    // Coalesce rapid scrubbing so only one image decode is pending.
+    while (state.video?.jpeg === jpeg) {
+      const requested = jpeg.time;
+      const packet = await jpeg.sink.getPacket(Math.min(requested, jpeg.duration - 0.000001));
+      const bitmap = await decodeJpegPacket(packet, jpeg);
+      if (state.video?.jpeg === jpeg && requested === jpeg.time) {
+        jpeg.bitmap.close();
+        jpeg.bitmap = bitmap;
+        schedulePreview();
+        return;
+      }
+      bitmap.close();
+    }
+  } catch (error) {
+    if (state.video?.jpeg === jpeg) showToast(videoErrorText(error));
+  } finally { jpeg.seeking = false; }
 }
 
 // Some MOV tracks play in the native player but lack a WebCodecs decoder.
@@ -935,7 +1038,7 @@ function seekPausedVideo(video, time) {
   });
 }
 
-async function exportPlayerFrames(item, input, output, canvas, settings, frames, quality, info) {
+async function exportCanvasFrames(item, input, output, canvas, settings, frames, quality, info, jpeg) {
   const { CanvasSource, Conversion } = await getMediabunny();
   const video = item.video;
   const originalTime = video.currentTime;
@@ -955,15 +1058,26 @@ async function exportPlayerFrames(item, input, output, canvas, settings, frames,
     for (let i = 0; i < frames.length; i++) {
       if (stopped || state.cancelExport) throw abortError();
       const { time, duration } = frames[i];
-      const span = i + 1 < frames.length ? frames[i + 1].time - time : duration || video.duration - time;
+      const span = i + 1 < frames.length ? frames[i + 1].time - time : duration || item.duration - time;
       if (time < 0 || !(span > 0)) throw new Error("Can’t verify this MOV timeline.");
-      await seekPausedVideo(video, time + span / 2);
+      if (jpeg) {
+        jpeg.packet = i ? await jpeg.sink.getNextPacket(jpeg.packet) : await jpeg.sink.getFirstPacket();
+        if (!jpeg.packet) throw new Error("Missing JPEG frame " + (i + 1) + ".");
+        verifyFrame(frames, i, jpeg.packet.timestamp);
+        const bitmap = await decodeJpegPacket(jpeg.packet, jpeg);
+        try {
+          renderJpeg(bitmap, jpeg, canvas, size, settings);
+        } finally { bitmap.close(); }
+      } else {
+        await seekPausedVideo(video, time + span / 2);
+        if (stopped || state.cancelExport) throw abortError();
+        const frame = new VideoFrame(video);
+        try {
+          verifyFrame(frames, i, frame.timestamp / 1e6, 0.0005);
+          renderFrame(frame, canvas, size, settings, (ctx, x, y, w, h) => ctx.drawImage(frame, x, y, w, h));
+        } finally { frame.close(); }
+      }
       if (stopped || state.cancelExport) throw abortError();
-      const frame = new VideoFrame(video);
-      try {
-        verifyFrame(frames, i, frame.timestamp / 1e6, 0.0005);
-        renderFrame(frame, canvas, size, settings, (ctx, x, y, w, h) => ctx.drawImage(frame, x, y, w, h));
-      } finally { frame.close(); }
       await source.add(time, span);
       info.rendered = i + 1;
       progressVideo("Reading frame " + (i + 1) + " of " + frames.length, (i + 1) / frames.length);
@@ -983,8 +1097,10 @@ async function exportPlayerFrames(item, input, output, canvas, settings, frames,
     await Promise.allSettled([output.cancel(), audio.cancel(), ...tasks]);
     throw error;
   } finally {
-    video.currentTime = originalTime;
-    schedulePreview();
+    if (!jpeg) {
+      video.currentTime = originalTime;
+      schedulePreview();
+    }
   }
 }
 
@@ -1016,11 +1132,16 @@ async function makePreciseVideoOutput(item, snapshot, info) {
     const quality = new Quality({ bitrate: info.bitrate });
     info.rendered = 0;
     const codec = await videoTrack.getCodec();
-    if (!codec || !(await videoTrack.canDecode())) {
+    if (await isJpegTrack(videoTrack)) {
+      info.stage = "Motion JPEG export";
+      info.decoder = "MOV JPEG packets";
+      const jpeg = await jpegReader(videoTrack);
+      await exportCanvasFrames(item, input, output, processingCanvas, snapshot, frames, quality, info, jpeg);
+    } else if (!codec || !(await videoTrack.canDecode())) {
       info.stage = "Paused player decode";
       info.decoder = "Player / " + (codec ? "unsupported_decoder" : "unknown_source_codec");
       if (!window.VideoFrame) throw new Error("This browser can’t verify the frames of " + info.video + ".");
-      await exportPlayerFrames(item, input, output, processingCanvas, snapshot, frames, quality, info);
+      await exportCanvasFrames(item, input, output, processingCanvas, snapshot, frames, quality, info);
     } else {
       info.decoder = "WebCodecs";
       const conversion = await Conversion.init({
@@ -1099,8 +1220,8 @@ async function checkVideoFile(result, item, info) {
       } finally { frame.close(); }
     }
     verifyCount(frames, info.verified);
-    if (!visible && item.video.readyState >= 2) {
-      ctx.drawImage(item.video, 0, 0, thumb.width, thumb.height);
+    if (!visible && (item.jpeg || item.video.readyState >= 2)) {
+      ctx.drawImage(item.jpeg?.bitmap || item.video, 0, 0, thumb.width, thumb.height);
       if (hasPicture(ctx)) throw new Error("The exported frames look blank.");
     }
   } finally {
@@ -1143,7 +1264,7 @@ async function makeVideoOutput(item, attempts) {
     } catch (error) {
       if (state.cancelExport) throw abortError();
       info.error = videoErrorText(error);
-      if (settings.blurMode !== "enhanced" || !["Render and encode", "Verify saved video"].includes(info.stage)) throw error;
+      if (settings.blurMode !== "enhanced" || !["Render and encode", "Motion JPEG export", "Verify saved video"].includes(info.stage)) throw error;
       settings.blurMode = "iphone";
       progressVideo("Retrying with iPhone optimized blur…", 0);
     }
@@ -1155,10 +1276,10 @@ function showVideoError(item, error, attempts) {
   const info = attempts.at(-1);
   const message = videoErrorText(error);
   const report = [
-    "FramePost v22 · " + (video ? "Video export" : "Video import"),
+    "FramePost v23 · " + (video ? "Video export" : "Video import"),
     navigator.userAgent,
     "Input: " + (item.file.type || "unknown MIME") + " · " + formatBytes(item.file.size),
-    video && `Video: ${video.videoWidth}×${video.videoHeight} · ${video.duration.toFixed(3)}s`,
+    video && `Video: ${item.jpeg?.width || video.videoWidth}×${item.jpeg?.height || video.videoHeight} · ${item.duration.toFixed(3)}s`,
     video && `Output: ${state.format} · ${state.backdrop} · strength ${state.videoBlur.strength} · shade ${state.videoBlur.shade}`,
     ...attempts.map((attempt, i) => "Attempt " + (i + 1) + "\n" +
       Object.entries(attempt).map(([key, value]) => key + ": " + value).join("\n"))
@@ -1223,8 +1344,8 @@ function showVideoResult({file, frameRate, frames, blurMode, poster}) {
 
 async function exportVideo() {
   if (!state.video || state.busy) return;
-  if (state.video.video.duration > MAX_VIDEO_SECONDS) {
-    showToast(`This video is ${formatTime(state.video.video.duration)}. Trim it to 5:00 or shorter before exporting.`, 7000);
+  if (state.video.duration > MAX_VIDEO_SECONDS) {
+    showToast(`This video is ${formatTime(state.video.duration)}. Trim it to 5:00 or shorter before exporting.`, 7000);
     return;
   }
   state.video.video.pause();
@@ -1367,7 +1488,11 @@ function cleanupVideo(item) {
   if (!item) return;
   item.video.pause();
   item.video.remove();
-  URL.revokeObjectURL(item.url);
+  if (item.url) URL.revokeObjectURL(item.url);
+  if (item.jpeg) {
+    item.jpeg.bitmap.close();
+    item.jpeg.input.dispose();
+  }
 }
 
 function clearMedia() {
@@ -1468,6 +1593,10 @@ elements.shadeRange.addEventListener("input", () => {
 elements.playPauseButton.addEventListener("click", toggleVideoPlayback);
 elements.videoSeek.addEventListener("input", () => {
   if (!state.video || state.busy) return;
+  if (state.video.jpeg) {
+    seekJpegPreview(state.video.jpeg, Number(elements.videoSeek.value));
+    return;
+  }
   state.video.video.currentTime = Number(elements.videoSeek.value);
   schedulePreview();
 });
