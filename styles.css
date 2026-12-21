@@ -350,9 +350,12 @@ button { color: inherit; }
 #videoBlurControls { margin-bottom: 12px; }
 #videoBlurControls:not([hidden]) ~ label { margin-bottom: 2px; }
 #videoBlurControls label { margin-bottom: 2px; }
-#videoBlurControls .classic-blur { margin-top: 6px; align-items: center; justify-content: start; gap: 8px; min-height: 36px; color: var(--text); }
-.classic-blur input { margin: 0; width: 18px; height: 18px; accent-color: #ff825d; }
-#videoBlurControls:has(#classicBlur:checked) :is(.blur-presets,label[for=blurRange],#blurRange) { display: none; }
+#videoBlurControls .blur-mode { align-items: center; margin-bottom: 12px; gap: 8px; }
+#blurMode { max-width: 75%; min-height: 44px; border: 1px solid #ffffff25; border-radius: 12px; background: #232329; padding: 0 8px; font: inherit; font-size: 16px; color: var(--text); }
+#videoBlurControls.classic :is(.blur-presets,label[for=blurRange],#blurRange) { display: none; }
+#errorReport { font-size: .8rem; color: var(--muted); min-width: 0; }
+#errorReport summary { padding: 8px 0; cursor: pointer; }
+#videoErrorDetails { width: 100%; font-size: 16px; background: #101015; border-radius: 8px; padding: 8px; color: var(--text); }
 #videoIssue { overflow-wrap: anywhere; border: 1px solid #ec907766; }
 #videoIssue strong { color: #ffb092; }
 #videoSaveStatus { color: #ffcfbc; margin: 10px 0; overflow-wrap: anywhere; }

@@ -27,7 +27,8 @@ const state = {
   backdrop: "blur",
   shade: 0.36,
   videoBlur: { ...VIDEO_BLUR_PRESETS.smooth },
-  classicBlur: false,
+  blurMode: /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ? "iphone" : "enhanced",
   busy: false,
   cancelExport: false,
   deferredInstallPrompt: null,
@@ -68,11 +69,9 @@ const elements = {
   blurPresets: document.querySelector("#blurPresets"),
   blurRange: document.querySelector("#blurRange"),
   blurValue: document.querySelector("#blurValue"),
-  classicBlur: document.querySelector("#classicBlur"),
+  blurMode: document.querySelector("#blurMode"),
   videoIssue: document.querySelector("#videoIssue"),
   videoIssueText: document.querySelector("#videoIssueText"),
-  recordRetry: document.querySelector("#recordRetry"),
-  recordNote: document.querySelector("#recordNote"),
   videoSaveStatus: document.querySelector("#videoSaveStatus"),
   pixelSize: document.querySelector("#pixelSize"),
   shareAllButton: document.querySelector("#shareAllButton"),
@@ -142,13 +141,12 @@ function setBusy(isBusy, message = "Working…") {
   elements.clearButton.disabled = isBusy;
   elements.playPauseButton.disabled = isBusy;
   elements.videoSeek.disabled = isBusy;
-  elements.recordRetry.disabled = isBusy;
   mediaInputs.forEach((input) => { input.disabled = isBusy; });
   elements.formatOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.backdropOptions.querySelectorAll("button").forEach((button) => { button.disabled = isBusy; });
   elements.gifControls.querySelectorAll("button, input").forEach((control) => { control.disabled = isBusy; });
   elements.shadeRange.disabled = isBusy;
-  elements.videoBlurControls.querySelectorAll("button, input").forEach(control => { control.disabled = isBusy; });
+  elements.videoBlurControls.querySelectorAll("button, input, select").forEach(control => { control.disabled = isBusy; });
   if (isBusy) {
     showToast(message, 10000);
     elements.toast.dataset.busy = "true";
@@ -218,7 +216,7 @@ function waitForVideoReady(video, readyState = 1, timeoutMs = 20000) {
     };
     const onError = () => {
       cleanup();
-      reject(new Error("This video couldn’t be opened."));
+      reject(new Error("This browser couldn’t open the video" + (video.error ? " (media error " + video.error.code + ")" : "") + "."));
     };
     const onTimeout = () => {
       cleanup();
@@ -251,9 +249,6 @@ async function decodePhoto(file) {
 }
 
 async function decodeVideo(file) {
-  if (!canEncodeFrames() && !canRecordVideo()) {
-    throw new Error("Video export isn’t supported in this browser. Open FramePost from Safari on your iPhone.");
-  }
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.className = "source-video";
@@ -273,11 +268,14 @@ async function decodeVideo(file) {
     await waitForVideoReady(video, 2, 30000);
     video.pause();
     await warmupPlayback;
+    if (!video.videoWidth || !video.videoHeight) {
+      throw new Error("This browser couldn’t decode a picture. Try a copy in H.264 with the original frame timing.");
+    }
     video.currentTime = 0;
     video.muted = false;
     video.defaultMuted = false;
     video.removeAttribute("muted");
-    const item = { id: makeId(), kind: "video", file, url, video, audioGraph: null };
+    const item = { id: makeId(), kind: "video", file, url, video };
     wireVideoPreview(item);
     return item;
   } catch (error) {
@@ -340,11 +338,11 @@ async function loadVideoFile(fileList, purpose = "video") {
     return;
   }
   setBusy(true, "Opening video…");
+  elements.videoIssue.hidden = true;
   try {
     const nextVideo = await decodeVideo(file);
     cleanupVideo(state.video);
     state.video = nextVideo;
-    state.classicBlur = false;
     state.videoPurpose = purpose;
     state.format = purpose === "gif" ? "square" : "story";
     state.backdrop = "fill";
@@ -359,7 +357,19 @@ async function loadVideoFile(fileList, purpose = "video") {
     updateLayout();
     schedulePreview();
   } catch (error) {
-    showToast(error?.message || "Couldn’t open this video.", 7000);
+    const info = { stage: "Open video", error: videoErrorText(error) };
+    let input;
+    try {
+      const { Input, ALL_FORMATS, BlobSource } = await getMediabunny();
+      input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+      info.video = await describeTrack(await input.getPrimaryVideoTrack());
+      info.audio = await describeTrack(await input.getPrimaryAudioTrack());
+    } catch (probeError) {
+      info.trackError = videoErrorText(probeError);
+    } finally {
+      input?.dispose();
+    }
+    showVideoError({ file }, error, [info]);
   } finally {
     elements.videoInputEmpty.value = "";
     elements.gifInputEmpty.value = "";
@@ -489,24 +499,78 @@ function portableBlur(ctx, sigma) {
   ctx.putImageData(pixels, 0, 0);
 }
 
-function drawVideoBlur(ctx, source, draw, strength) {
+// Blend shifted copies into a running weighted average. Padding keeps the
+// uncovered edges outside the visible crop. No full-frame pixel readbacks.
+function gaussianAxis(source, target, sigma, horizontal) {
+  target.save();
+  try {
+    target.drawImage(source, 0, 0);
+    let sum = 1;
+    for (let d = 1; d <= Math.ceil(3 * sigma); d++) {
+      const weight = Math.exp(-0.5 * (d / sigma) ** 2);
+      for (let offset = -d; offset <= d; offset += 2 * d) {
+        sum += weight;
+        target.globalAlpha = weight / sum;
+        target.drawImage(source, horizontal ? offset : 0, horizontal ? 0 : offset);
+      }
+    }
+  } finally { target.restore(); }
+}
+
+function iphoneBlur(buffer, sigma) {
+  const base = buffer.canvas;
+  const levels = base._levels ||= [];
+  let used = 0;
+  function level(width, height) {
+    const canvas = levels[used++] ||= document.createElement("canvas");
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.imageSmoothingEnabled = true;
+    return ctx;
+  }
+
+  // Sample at half output resolution first, then low-pass in 2x steps.
+  // The small final level keeps the Gaussian kernel under ten pixels per side.
+  let current = buffer;
+  while (sigma * current.canvas.width / base.width > 3) {
+    const { width, height } = current.canvas;
+    const next = level(Math.ceil(width / 2), Math.ceil(height / 2));
+    next.drawImage(current.canvas, 0, 0, next.canvas.width, next.canvas.height);
+    current = next;
+  }
+  const { width, height } = current.canvas;
+  const scratch = level(width, height);
+  while (levels.length > used) {
+    const extra = levels.pop();
+    extra.width = extra.height = 0;
+  }
+  gaussianAxis(current.canvas, scratch, sigma * width / base.width, true);
+  gaussianAxis(scratch.canvas, current, sigma * height / base.height, false);
+  return current.canvas;
+}
+
+function drawVideoBlur(ctx, source, draw, strength, mode) {
   const { width, height } = ctx.canvas;
   const sigma = width * (0.005 + 0.0005 * strength);
   // Render beyond every edge so the filter never mixes in transparent black.
   const pad = Math.ceil(3 * sigma);
-  const native = supportsCanvasBlur();
+  const optimized = mode === "iphone";
+  const native = !optimized && supportsCanvasBlur();
   // Native filtering works at the final resolution. The pixel fallback samples
   // at half size, still several pixels per blur radius even at minimum strength.
   const scale = native ? 1 : 0.5;
   const buffer = backdropBuffer(ctx.canvas, Math.ceil((width + 2 * pad) * scale),
-    Math.ceil((height + 2 * pad) * scale), !native);
+    Math.ceil((height + 2 * pad) * scale), !native && !optimized);
   const cover = getCoverRect(source, buffer.canvas.width, buffer.canvas.height);
   draw(buffer, cover.x, cover.y, cover.width, cover.height);
   ctx.save();
   try {
-    if (native) ctx.filter = `blur(${sigma}px)`;
+    let blurred = buffer.canvas;
+    if (optimized) blurred = iphoneBlur(buffer, sigma * scale);
+    else if (native) ctx.filter = `blur(${sigma}px)`;
     else portableBlur(buffer, sigma * scale);
-    ctx.drawImage(buffer.canvas, -pad, -pad, width + 2 * pad, height + 2 * pad);
+    ctx.drawImage(blurred, -pad, -pad, width + 2 * pad, height + 2 * pad);
   } finally {
     ctx.restore();
   }
@@ -514,15 +578,20 @@ function drawVideoBlur(ctx, source, draw, strength) {
 
 function drawBlurredBackdrop(ctx, source, draw, settings) {
   const { width, height } = ctx.canvas;
-  if (settings.mode === "video" && !settings.classicBlur) {
+  if (settings.mode === "video" && settings.blurMode !== "classic") {
     try {
-      drawVideoBlur(ctx, source, draw, settings.videoBlur.strength);
+      drawVideoBlur(ctx, source, draw, settings.videoBlur.strength, settings.blurMode);
     } catch (error) {
       if (ctx.canvas !== elements.canvas) throw error;
-      state.classicBlur = true;
-      syncBackdropControls();
-      showToast("Preview switched to v19 blur. You can still export this clip.");
-      return drawBlurredBackdrop(ctx, source, draw, state);
+      clearBlurBuffers(ctx.canvas);
+      if (settings.blurMode === "enhanced") {
+        state.blurMode = "iphone";
+        syncBackdropControls();
+        showToast("Switched to iPhone optimized blur.");
+        return drawBlurredBackdrop(ctx, source, draw, state);
+      }
+      ctx.clearRect(0, 0, width, height);
+      showToast("Can’t preview this blur. Export will still use your selection.");
     }
   } else {
     // Original v19 renderer. No readback, pixel scratch arrays or large buffers.
@@ -562,7 +631,7 @@ function renderVideoSample(sample, targetCanvas, settings, outputSize = null) {
     (ctx, x, y, w, h) => sample.draw(ctx, x, y, w, h));
 }
 
-// Keep the DOM preview, compatibility recording and decoded export frames aligned.
+// Keep the DOM preview and decoded export frames aligned.
 function renderFrame(source, targetCanvas, output, settings, draw) {
   if (targetCanvas.width !== output.width || targetCanvas.height !== output.height) {
     targetCanvas.width = output.width;
@@ -664,7 +733,9 @@ function wireVideoPreview(item) {
     schedulePreview();
   });
   item.video.addEventListener("timeupdate", syncVideoControls);
-  item.video.addEventListener("seeked", schedulePreview);
+  item.video.addEventListener("seeked", () => {
+    if (!state.busy) schedulePreview();
+  });
 }
 
 async function toggleVideoPlayback() {
@@ -677,10 +748,6 @@ async function toggleVideoPlayback() {
   if (state.mode === "gif" && (item.video.currentTime < state.gifStart || item.video.currentTime >= state.gifEnd)) item.video.currentTime = state.gifStart;
   else if (item.video.ended) item.video.currentTime = 0;
   try {
-    if (item.audioGraph) {
-      await item.audioGraph.context.resume();
-      setAudioMonitor(item.audioGraph, true);
-    }
     await item.video.play();
   } catch (error) {
     showToast("Tap play again to preview the video.");
@@ -756,89 +823,34 @@ async function exportAllPhotos() {
   }
 }
 
-function getAudioContextConstructor() {
-  return window.AudioContext || window.webkitAudioContext;
-}
-
-function ensureAudioGraph(item) {
-  if (item.audioGraph) return item.audioGraph;
-  const AudioContextConstructor = getAudioContextConstructor();
-  if (!AudioContextConstructor) throw new Error("This browser can’t preserve the video audio.");
-  const audioContext = new AudioContextConstructor();
-  const source = audioContext.createMediaElementSource(item.video);
-  const destination = audioContext.createMediaStreamDestination();
-  source.connect(destination);
-  item.audioGraph = { context: audioContext, source, destination, monitorConnected: false };
-  return item.audioGraph;
-}
-
-function setAudioMonitor(graph, enabled) {
-  if (enabled === graph.monitorConnected) return;
-  if (enabled) {
-    graph.source.connect(graph.context.destination);
-    graph.monitorConnected = true;
-    return;
-  }
-  try {
-    graph.source.disconnect(graph.context.destination);
-  } catch (error) {
-    // The monitor can already be disconnected on some WebKit versions.
-  }
-  graph.monitorConnected = false;
-}
-
-function supportedVideoMimeType() {
-  const candidates = [
-    "video/mp4",
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
-    "video/webm"
-  ];
-  if (!MediaRecorder.isTypeSupported) return "video/mp4";
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
-}
 
 function videoBitrate(frameRate, settings) {
-  if (settings.backdrop === "blur" && !settings.classicBlur) return frameRate >= 50 ? 22_000_000 : 14_000_000;
+  if (settings.blurMode === "enhanced") return frameRate >= 50 ? 22_000_000 : 14_000_000;
   return frameRate >= 50 ? 12_000_000 : 8_000_000;
 }
 
 function videoSettings() {
   return { mode: "video", format: state.format, backdrop: state.backdrop, videoBlur: { ...state.videoBlur },
-    classicBlur: state.backdrop === "blur" && state.classicBlur };
+    blurMode: state.backdrop === "blur" ? state.blurMode : null };
 }
 
 function canEncodeFrames() { return !!(window.VideoEncoder && window.VideoDecoder); }
-function canRecordVideo() { return !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream); }
 
-function releaseVideoCanvas(canvas) {
+function clearBlurBuffers(canvas) {
   const buffer = canvas._framePostBlurBuffer;
   if (buffer) {
     buffer._blurScratch = null;
+    for (const level of buffer._levels || []) level.width = level.height = 0;
     buffer.width = buffer.height = 0;
     canvas._framePostBlurBuffer = null;
   }
+}
+
+function releaseVideoCanvas(canvas) {
+  clearBlurBuffers(canvas);
   canvas.width = canvas.height = 0;
 }
 
-function createMediaRecorder(stream, mimeType, videoBitsPerSecond) {
-  const options = [
-    { mimeType, videoBitsPerSecond, audioBitsPerSecond: 192_000 },
-    { mimeType },
-    {}
-  ];
-  for (const option of options) {
-    const cleaned = { ...option };
-    if (!cleaned.mimeType) delete cleaned.mimeType;
-    try {
-      return new MediaRecorder(stream, cleaned);
-    } catch (error) {
-      // Try a less constrained recorder configuration.
-    }
-  }
-  throw new Error("This browser couldn’t start the video encoder.");
-}
 
 function abortError() {
   try {
@@ -850,153 +862,196 @@ function abortError() {
   }
 }
 
-function updateExportProgress(video) {
-  const duration = video.duration || 1;
-  const ratio = Math.min(1, Math.max(0, video.currentTime / duration));
-  elements.exportProgressBar.value = ratio;
-  elements.exportProgressTime.textContent = `${Math.round(ratio * 100)}%`;
-  elements.exportProgressLabel.textContent = `Creating video · ${formatTime(video.currentTime)} / ${formatTime(duration)}`;
+
+function progressVideo(label, ratio) {
+  const bounded = Math.min(1, Math.max(0, ratio));
+  elements.exportProgressLabel.textContent = label;
+  elements.exportProgressBar.value = bounded;
+  elements.exportProgressTime.textContent = Math.round(bounded * 100) + "%";
 }
 
-async function makeRealtimeVideoOutput(item, settings) {
-  const frameRate = item.sourceFrameRate || FALLBACK_VIDEO_FRAME_RATE;
-  const video = item.video;
-  const audioGraph = ensureAudioGraph(item);
-  const canvas = document.createElement("canvas");
-  const chunks = [];
-  const requestedMime = supportedVideoMimeType();
-  let canvasStream, recorder, stopped, animation, cancelTimer, onEnded, onError;
-  let failure;
-  video.pause();
-  video.currentTime = 0;
-  setAudioMonitor(audioGraph, false);
-  try {
-    renderItem(item, canvas, true, settings);
-    canvasStream = canvas.captureStream(frameRate);
-    const outputStream = new MediaStream([
-      ...canvasStream.getVideoTracks(), ...audioGraph.destination.stream.getAudioTracks()
-    ]);
-    recorder = createMediaRecorder(outputStream, requestedMime, videoBitrate(frameRate, settings));
-    recorder.addEventListener("dataavailable", event => {
-      if (event.data?.size) chunks.push(event.data);
-    });
-    stopped = new Promise(resolve => recorder.addEventListener("stop", resolve, { once: true }));
-    const completion = new Promise((resolve, reject) => {
-      onEnded = resolve;
-      onError = event => {
-        failure = event.error || video.error || new Error("The browser stopped recording.");
-        reject(failure);
-      };
-      recorder.addEventListener("error", onError);
-      video.addEventListener("ended", onEnded);
-      video.addEventListener("error", onError);
-      cancelTimer = setInterval(() => { if (state.cancelExport) reject(abortError()); }, 100);
-      let lastFrame = -Infinity, lastProgress = -Infinity;
-      function draw(now) {
-        try {
-          if (now - lastFrame >= 850 / frameRate) {
-            renderItem(item, canvas, true, settings);
-            lastFrame = now;
-          }
-          if (now - lastProgress >= 200) {
-            updateExportProgress(video);
-            lastProgress = now;
-          }
-          animation = requestAnimationFrame(draw);
-        } catch (error) { reject(error); }
-      }
-      animation = requestAnimationFrame(draw);
-    });
-    // Start playback within the tap handler, before awaiting any promises.
-    recorder.start(1000);
-    await Promise.all([audioGraph.context.resume(), video.play(), completion]);
-  } finally {
-    clearInterval(cancelTimer);
-    cancelAnimationFrame(animation);
-    video.pause();
-    if (onEnded) video.removeEventListener("ended", onEnded);
-    if (onError) video.removeEventListener("error", onError);
-    try {
-      if (recorder && recorder.state !== "inactive") {
-        recorder.stop();
-        await Promise.race([stopped, new Promise(resolve => setTimeout(resolve, 2500))]);
-      }
-    } finally {
-      canvasStream?.getTracks().forEach(track => track.stop());
-      releaseVideoCanvas(canvas);
-      setAudioMonitor(audioGraph, true);
-      video.currentTime = 0;
-      schedulePreview();
+// Use presentation order, including B-frames. Never infer the number of
+// frames from duration times nominal FPS, particularly for screen recordings.
+async function readFrameTimeline(track) {
+  const { EncodedPacketSink } = await getMediabunny();
+  const sink = new EncodedPacketSink(track);
+  const frames = [];
+  for await (const packet of sink.packets(undefined, undefined, { metadataOnly: true })) {
+    if (state.cancelExport) throw abortError();
+    frames.push({ time: packet.timestamp, duration: packet.duration });
+  }
+  frames.sort((a, b) => a.time - b.time);
+  if (!frames.length) throw new Error("No video frames found.");
+  for (let i = 0; i < frames.length; i++) {
+    if (!Number.isFinite(frames[i].time) || (i && frames[i].time <= frames[i - 1].time)) {
+      throw new Error("The source has missing or duplicate frame timestamps.");
     }
   }
-  if (failure) throw failure;
-  if (!chunks.length) throw new Error("The browser didn’t produce a video file.");
-  const type = (recorder.mimeType || requestedMime || "video/mp4").split(";")[0];
-  const extension = type.includes("webm") ? "webm" : "mp4";
-  const file = new File(chunks, `framepost-${FORMATS[settings.format].label}-video.${extension}`, { type });
-  return { file, frameRate, encoder: "Compatibility" };
+  return frames;
 }
 
-async function makePreciseVideoOutput(item, snapshot) {
+function verifyFrame(frames, index, time, tolerance = 0.00001) {
+  if (index >= frames.length) throw new Error("Unexpected extra frame " + (index + 1) + ".");
+  const expected = frames[index].time;
+  // Never accept a neighboring frame, even if the container clock is coarse.
+  const gap = Math.min(expected - (frames[index - 1]?.time ?? -Infinity),
+    (frames[index + 1]?.time ?? Infinity) - expected);
+  if (!Number.isFinite(time) || Math.abs(time - expected) > Math.min(tolerance, gap / 3)) {
+    throw new Error(`Frame ${index + 1} of ${frames.length} expected at ${expected.toFixed(6)}s, got ${time.toFixed(6)}s. Export stopped.`);
+  }
+}
+
+function verifyCount(frames, count) {
+  if (count !== frames.length) throw new Error(`Only ${count} of ${frames.length} frames verified. Export stopped.`);
+}
+
+async function describeTrack(track) {
+  if (!track) return "none";
+  const tag = await track.getInternalCodecId();
+  const codec = await track.getCodec();
+  return [codec || "unknown", typeof tag === "string" ? tag.slice(0, 32) : ""].filter(Boolean).join(" / ");
+}
+
+// Some MOV tracks play in the native player but lack a WebCodecs decoder.
+// Seek while paused and inspect the actual decoded frame, never currentTime
+// alone. A slow seek only delays the export. A wrong timestamp stops it.
+function seekPausedVideo(video, time) {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timer);
+      clearInterval(cancel);
+      video.removeEventListener("seeked", ready);
+      video.removeEventListener("error", failed);
+      if (error) reject(error);
+      else resolve();
+    };
+    const ready = () => finish();
+    const failed = () => finish(new Error("The player couldn’t seek to the requested frame."));
+    const timer = setTimeout(failed, 15000);
+    const cancel = setInterval(() => { if (state.cancelExport) finish(abortError()); }, 100);
+    video.addEventListener("seeked", ready);
+    video.addEventListener("error", failed);
+    try { video.currentTime = time; } catch (error) { finish(error); }
+  });
+}
+
+async function exportPlayerFrames(item, input, output, canvas, settings, frames, quality, info) {
+  const { CanvasSource, Conversion } = await getMediabunny();
+  const video = item.video;
+  const originalTime = video.currentTime;
+  const size = FORMATS[settings.format];
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const source = new CanvasSource(canvas, { codec: "avc", quality, keyFrameInterval: 2 });
+  output.addVideoTrack(source);
+  const audio = await Conversion.init({
+    input, output, composable: true, tracks: "primary",
+    video: { discard: true }, trim: { start: 0 }
+  });
+  const rejected = audio.discardedTracks.find(entry => entry.track.isAudioTrack());
+  if (rejected) throw new Error("Cannot preserve the audio track (" + rejected.reason + ").");
+  let stopped = false;
+  const writeFrames = async () => {
+    for (let i = 0; i < frames.length; i++) {
+      if (stopped || state.cancelExport) throw abortError();
+      const { time, duration } = frames[i];
+      const span = i + 1 < frames.length ? frames[i + 1].time - time : duration || video.duration - time;
+      if (time < 0 || !(span > 0)) throw new Error("Can’t verify this MOV timeline.");
+      await seekPausedVideo(video, time + span / 2);
+      if (stopped || state.cancelExport) throw abortError();
+      const frame = new VideoFrame(video);
+      try {
+        verifyFrame(frames, i, frame.timestamp / 1e6, 0.0005);
+        renderFrame(frame, canvas, size, settings, (ctx, x, y, w, h) => ctx.drawImage(frame, x, y, w, h));
+      } finally { frame.close(); }
+      await source.add(time, span);
+      info.rendered = i + 1;
+      progressVideo("Reading frame " + (i + 1) + " of " + frames.length, (i + 1) / frames.length);
+    }
+    source.close();
+  };
+  video.pause();
+  let tasks = [];
+  try {
+    await output.start();
+    state.activeConversion = output;
+    tasks = [writeFrames(), audio.execute()];
+    await Promise.all(tasks);
+    await output.finalize();
+  } catch (error) {
+    stopped = true;
+    await Promise.allSettled([output.cancel(), audio.cancel(), ...tasks]);
+    throw error;
+  } finally {
+    video.currentTime = originalTime;
+    schedulePreview();
+  }
+}
+
+async function makePreciseVideoOutput(item, snapshot, info) {
   const {
-    ALL_FORMATS,
-    BlobSource,
-    BufferTarget,
-    Conversion,
-    Input,
-    Mp4OutputFormat,
-    Output,
-    Quality
+    ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, Quality
   } = await getMediabunny();
   const format = FORMATS[snapshot.format];
   const processingCanvas = document.createElement("canvas");
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(item.file) });
   try {
+    info.stage = "Read tracks";
     const videoTrack = await input.getPrimaryVideoTrack();
     if (!videoTrack) throw new Error("This file doesn’t contain a video track.");
-    const frameRateMetrics = await videoTrack.computeFrameRateMetrics();
-    const sourceFrameRate = frameRateMetrics.bestGuessFrameRate || FALLBACK_VIDEO_FRAME_RATE;
-    item.sourceFrameRate = sourceFrameRate;
+    const audioTrack = await input.getPrimaryAudioTrack();
+    info.video = await describeTrack(videoTrack);
+    info.audio = await describeTrack(audioTrack);
+    if (!canEncodeFrames()) throw new Error("Frame-by-frame export needs a browser with VideoEncoder and VideoDecoder.");
+    info.stage = "Read source timing";
+    const frames = await readFrameTimeline(videoTrack);
+    info.frames = frames.length;
+    const metrics = await videoTrack.computeFrameRateMetrics();
+    const sourceFrameRate = metrics.bestGuessFrameRate || FALLBACK_VIDEO_FRAME_RATE;
+    info.fps = sourceFrameRate;
+    info.bitrate = videoBitrate(sourceFrameRate, snapshot);
+    info.stage = "Check codecs";
     const target = new BufferTarget();
-    const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: "in-memory" }),
-      target
-    });
-    const conversion = await Conversion.init({
-      input,
-      output,
-      tracks: "primary",
-      video: {
-        codec: "avc",
-        quality: new Quality({ bitrate: videoBitrate(sourceFrameRate, snapshot) }),
-        hardwareAcceleration: "prefer-hardware",
-        keyFrameInterval: 2,
-        forceTranscode: true,
-        processedWidth: format.width,
-        processedHeight: format.height,
-        process: (sample) => renderVideoSample(sample, processingCanvas, snapshot)
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
+    const quality = new Quality({ bitrate: info.bitrate });
+    info.rendered = 0;
+    const codec = await videoTrack.getCodec();
+    if (!codec || !(await videoTrack.canDecode())) {
+      info.stage = "Paused player decode";
+      info.decoder = "Player / " + (codec ? "unsupported_decoder" : "unknown_source_codec");
+      if (!window.VideoFrame) throw new Error("This browser can’t verify the frames of " + info.video + ".");
+      await exportPlayerFrames(item, input, output, processingCanvas, snapshot, frames, quality, info);
+    } else {
+      info.decoder = "WebCodecs";
+      const conversion = await Conversion.init({
+        input, output, tracks: "primary", trim: { start: 0 },
+        video: {
+          codec: "avc", quality, hardwareAcceleration: "prefer-hardware", keyFrameInterval: 2,
+          forceTranscode: true, processedWidth: format.width, processedHeight: format.height,
+          process: sample => {
+            if (state.cancelExport) throw abortError();
+            verifyFrame(frames, info.rendered, sample.timestamp);
+            const result = renderVideoSample(sample, processingCanvas, snapshot);
+            info.rendered++;
+            return result;
+          }
+        }
+      });
+      const rejected = conversion.discardedTracks.filter(e => e.track.isVideoTrack() || e.track.isAudioTrack());
+      if (!conversion.isValid || rejected.length) {
+        const reasons = rejected.map(e => (e.track.isVideoTrack() ? "video" : "audio") + " " + e.reason);
+        throw new Error("Cannot preserve the source tracks. " + reasons.join(", "));
       }
-    });
-
-    if (!conversion.isValid || conversion.discardedTracks.some(entry => entry.track === videoTrack)) {
-      const reasons = conversion.discardedTracks.map(({ reason }) => reason).join(", ");
-      throw new Error(`Frame-accurate export isn’t supported for this clip${reasons ? ` (${reasons})` : ""}.`);
+      info.stage = "Render and encode";
+      state.activeConversion = conversion;
+      if (state.cancelExport) throw abortError();
+      conversion.onProgress = progress => progressVideo("Matching source frames…", progress);
+      await conversion.execute();
     }
-
-    state.activeConversion = conversion;
-    if (state.cancelExport) throw abortError();
-    conversion.onProgress = (progress) => {
-      const ratio = Math.min(1, Math.max(0, progress));
-      elements.exportProgressBar.value = ratio;
-      elements.exportProgressTime.textContent = `${Math.round(ratio * 100)}%`;
-      elements.exportProgressLabel.textContent = snapshot.classicBlur ? "Exporting with v19 settings…" : "Matching source frames…";
-    };
-
-    await conversion.execute();
-    if (!target.buffer?.byteLength) throw new Error("The frame-accurate encoder didn’t produce a video file.");
-    const fileName = `framepost-${format.label}-video.mp4`;
-    const file = new File([target.buffer], fileName, { type: "video/mp4", lastModified: Date.now() });
-    return { file, frameRate: sourceFrameRate, encoder: "Source matched" };
+    verifyCount(frames, info.rendered);
+    if (!target.buffer?.byteLength) throw new Error("The encoder didn’t produce a video file.");
+    const file = new File([target.buffer], `framepost-${format.label}-video.mp4`, { type: "video/mp4" });
+    return { file, frameRate: sourceFrameRate, frames, hasAudio: !!audioTrack };
   } catch (error) {
     if (state.cancelExport || error?.name === "ConversionCanceledError") throw abortError();
     throw error;
@@ -1007,47 +1062,47 @@ async function makePreciseVideoOutput(item, snapshot) {
   }
 }
 
-// Inspect the exported bytes, not the editor canvas. On iOS the native video
-// control can otherwise appear empty until playback starts.
-async function checkVideoFile(file, item) {
+// Decode the completed file in presentation order. Inspect every timestamp
+// and count, retaining just a thumbnail for the result dialog.
+async function checkVideoFile(result, item, info) {
   const { ALL_FORMATS, BlobSource, Input, VideoSampleSink } = await getMediabunny();
-  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(result.file) });
   const thumb = document.createElement("canvas");
+  const { frames } = result;
   try {
+    info.stage = "Verify saved video";
+    info.verified = 0;
+    progressVideo("Checking every frame…", 0);
     const track = await input.getPrimaryVideoTrack();
-    if (!track) throw new Error("The exported file has no video track.");
-    if (!window.VideoDecoder || !(await track.canDecode())) return "";
-    const sink = new VideoSampleSink(track);
-    const first = await track.getFirstTimestamp();
-    const duration = item.video.duration;
-    const times = [0, 0.4, 0.8].map(fraction => first + duration * fraction);
+    if (!track || !(await track.canDecode())) throw new Error("The exported video couldn’t be decoded.");
+    if (result.hasAudio && !(await input.getPrimaryAudioTrack())) throw new Error("The exported audio is missing.");
+    const tolerance = Math.min(0.0005, 1 / await track.getTimeResolution() + 0.000002);
     const format = FORMATS[state.format];
     thumb.width = 270;
     thumb.height = Math.round(270 * format.height / format.width);
     const ctx = thumb.getContext("2d", { willReadFrequently: true });
-    let decoded = false;
-    for await (const frame of sink.samplesAtTimestamps(times)) {
-      if (!frame) continue;
+    let visible = false;
+    for await (const frame of new VideoSampleSink(track).samples()) {
       try {
         if (state.cancelExport) throw abortError();
-        frame.draw(ctx, 0, 0, thumb.width, thumb.height);
-        decoded = true;
-        const visible = hasPicture(ctx);
-        if (visible === null) return "";
-        if (visible) {
-          try { return thumb.toDataURL("image/jpeg", 0.85); }
-          catch { return ""; }
+        verifyFrame(frames, info.verified, frame.timestamp, tolerance);
+        if (!visible) {
+          frame.draw(ctx, 0, 0, thumb.width, thumb.height);
+          visible = hasPicture(ctx) !== false;
+          if (visible) {
+            try { result.poster = thumb.toDataURL("image/jpeg", 0.85); }
+            catch { /* The thumbnail is optional. */ }
+          }
         }
+        info.verified++;
+        if (info.verified % 15 === 0) progressVideo("Checking every frame…", info.verified / frames.length);
       } finally { frame.close(); }
     }
-    if (!decoded) throw new Error("The exported video couldn’t be decoded.");
-    // Allow intentional fades and solid clips. Only flag a blank export if
-    // the source preview has visible details in it.
-    if (item.video.readyState >= 2) {
+    verifyCount(frames, info.verified);
+    if (!visible && item.video.readyState >= 2) {
       ctx.drawImage(item.video, 0, 0, thumb.width, thumb.height);
       if (hasPicture(ctx)) throw new Error("The exported frames look blank.");
     }
-    return "";
   } finally {
     input.dispose();
     releaseVideoCanvas(thumb);
@@ -1072,37 +1127,64 @@ function videoErrorText(error) {
   return [name, message].filter(part => part && !/^error$/i.test(part)).join(" · ") || "The browser stopped processing the video.";
 }
 
-async function makeVideoOutput(item, recordOnly) {
+async function makeVideoOutput(item, attempts) {
   const settings = videoSettings();
-  const precise = !recordOnly && canEncodeFrames();
-  if (recordOnly && settings.backdrop === "blur") settings.classicBlur = true;
-  const attempt = async () => {
+  while (true) {
     if (state.cancelExport) throw abortError();
-    const result = precise ? await makePreciseVideoOutput(item, settings) : await makeRealtimeVideoOutput(item, settings);
-    if (state.cancelExport) throw abortError();
-    elements.exportProgressLabel.textContent = "Checking saved video…";
-    result.poster = await checkVideoFile(result.file, item);
-    if (state.cancelExport) throw abortError();
-    result.classicBlur = settings.classicBlur;
-    return result;
-  };
-  try {
-    return await attempt();
-  } catch (error) {
-    if (state.cancelExport) throw abortError();
-    if (settings.backdrop !== "blur" || settings.classicBlur) throw error;
-    settings.classicBlur = true;
-    elements.exportProgressLabel.textContent = "Retrying with v19 settings…";
-    elements.exportProgressTime.textContent = "0%";
-    elements.exportProgressBar.value = 0;
+    const info = { stage: "Initialize", blur: settings.blurMode || "off" };
+    attempts.push(info);
     try {
-      return await attempt();
-    } catch (retryError) {
+      const result = await makePreciseVideoOutput(item, settings, info);
       if (state.cancelExport) throw abortError();
-      throw new Error("Enhanced blur — " + videoErrorText(error) + " · v19 — " + videoErrorText(retryError));
+      await checkVideoFile(result, item, info);
+      if (state.cancelExport) throw abortError();
+      result.blurMode = settings.blurMode;
+      return result;
+    } catch (error) {
+      if (state.cancelExport) throw abortError();
+      info.error = videoErrorText(error);
+      if (settings.blurMode !== "enhanced" || !["Render and encode", "Verify saved video"].includes(info.stage)) throw error;
+      settings.blurMode = "iphone";
+      progressVideo("Retrying with iPhone optimized blur…", 0);
     }
   }
 }
+
+function showVideoError(item, error, attempts) {
+  const video = item.video;
+  const info = attempts.at(-1);
+  const message = videoErrorText(error);
+  const report = [
+    "FramePost v22 · " + (video ? "Video export" : "Video import"),
+    navigator.userAgent,
+    "Input: " + (item.file.type || "unknown MIME") + " · " + formatBytes(item.file.size),
+    video && `Video: ${video.videoWidth}×${video.videoHeight} · ${video.duration.toFixed(3)}s`,
+    video && `Output: ${state.format} · ${state.backdrop} · strength ${state.videoBlur.strength} · shade ${state.videoBlur.shade}`,
+    ...attempts.map((attempt, i) => "Attempt " + (i + 1) + "\n" +
+      Object.entries(attempt).map(([key, value]) => key + ": " + value).join("\n"))
+  ].filter(Boolean).join("\n").replace(/blob:\S+/g, "[local clip]");
+  document.querySelector("#videoErrorDetails").value = item.file.name ? report.replaceAll(item.file.name, "[file]") : report;
+  elements.videoIssue.querySelector("strong").textContent = video ? "Video export failed" : "Video couldn’t open";
+  if (video) elements.videoHint.before(elements.videoIssue);
+  else elements.emptyState.after(elements.videoIssue);
+  document.querySelector("#errorReport").open = false;
+  elements.videoIssueText.textContent = [info?.stage, info?.video, message].filter(Boolean).join(" · ");
+  elements.videoIssue.hidden = false;
+  elements.videoIssue.scrollIntoView({block: "end"});
+}
+
+document.querySelector("#copyVideoError").addEventListener("click", async () => {
+  const details = document.querySelector("#videoErrorDetails");
+  try {
+    await navigator.clipboard.writeText(details.value);
+    showToast("Error details copied.");
+  } catch {
+    document.querySelector("#errorReport").open = true;
+    details.focus();
+    details.select();
+    showToast("Select Copy to copy the details.");
+  }
+});
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -1123,22 +1205,23 @@ function videoSaveStatus(message) {
   elements.videoSaveStatus.hidden = !message;
 }
 
-function showVideoResult({file, frameRate, encoder, classicBlur, poster}) {
+function showVideoResult({file, frameRate, frames, blurMode, poster}) {
   releaseVideoResult();
   state.lastVideoFile = file;
   state.lastVideoUrl = URL.createObjectURL(file);
   if (poster) elements.videoResultPreview.poster = poster;
   elements.videoResultPreview.src = state.lastVideoUrl;
   elements.videoResultPreview.load();
-  videoSaveStatus(classicBlur ? "Exported with the original v19 blur and bitrate settings." : "");
+  const label = { iphone: "iPhone optimized", classic: "Original (v19)", enhanced: "High bitrate" };
+  videoSaveStatus(`${frames.length} frames verified` + (blurMode ? " · " + label[blurMode] + " blur" : ""));
   const format = FORMATS[state.format];
   const container = file.type.includes("webm") ? "WebM" : "MP4";
   const roundedFrameRate = Math.round(frameRate * 100) / 100;
-  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${roundedFrameRate} FPS · ${encoder} · ${container} · ${formatBytes(file.size)}`;
+  elements.videoResultDetails.textContent = `${format.width} × ${format.height} · ${roundedFrameRate} FPS · Source matched · ${container} · ${formatBytes(file.size)}`;
   elements.videoResultDialog.showModal();
 }
 
-async function exportVideo(recordOnly = false) {
+async function exportVideo() {
   if (!state.video || state.busy) return;
   if (state.video.video.duration > MAX_VIDEO_SECONDS) {
     showToast(`This video is ${formatTime(state.video.video.duration)}. Trim it to 5:00 or shorter before exporting.`, 7000);
@@ -1153,19 +1236,15 @@ async function exportVideo(recordOnly = false) {
   elements.exportProgressBar.value = 0;
   elements.exportProgressTime.textContent = "0%";
   elements.exportProgressLabel.textContent = "Creating video…";
+  const attempts = [];
   try {
-    const result = await makeVideoOutput(state.video, recordOnly);
-    updateExportProgress({ currentTime: 1, duration: 1 });
+    const result = await makeVideoOutput(state.video, attempts);
     showVideoResult(result);
   } catch (error) {
     if (state.cancelExport) {
       showToast("Video export canceled.");
     } else {
-      elements.videoIssueText.textContent = videoErrorText(error);
-      const retry = !recordOnly && canEncodeFrames() && canRecordVideo();
-      elements.recordRetry.hidden = elements.recordNote.hidden = !retry;
-      elements.videoIssue.hidden = false;
-      elements.videoIssue.scrollIntoView({block: "end"});
+      showVideoError(state.video, error, attempts);
     }
   } finally {
     elements.exportProgress.hidden = true;
@@ -1287,10 +1366,6 @@ async function exportGif() {
 function cleanupVideo(item) {
   if (!item) return;
   item.video.pause();
-  if (item.audioGraph) {
-    try { item.audioGraph.source.disconnect(); } catch (error) { /* Already disconnected. */ }
-    item.audioGraph.context.close().catch(() => {});
-  }
   item.video.remove();
   URL.revokeObjectURL(item.url);
 }
@@ -1305,6 +1380,7 @@ function clearMedia() {
   state.video = null;
   state.videoPurpose = "video";
   state.mode = null;
+  clearBlurBuffers(elements.canvas);
   state.selectedIndex = 0;
   state.format = "portrait";
   state.backdrop = "blur";
@@ -1341,7 +1417,9 @@ elements.backdropOptions.addEventListener("click", (event) => {
 
 function syncBackdropControls() {
   const isVideo = state.mode === "video";
-  elements.classicBlur.checked = state.classicBlur;
+  elements.blurMode.value = state.blurMode;
+  elements.videoBlurControls.classList.toggle("classic", state.blurMode === "classic");
+  if (state.backdrop !== "blur") clearBlurBuffers(elements.canvas);
   elements.workspace.classList.toggle("editing-video-blur", isVideo && state.backdrop === "blur");
   elements.shadeControl.hidden = state.backdrop !== "blur";
   elements.videoBlurControls.hidden = !isVideo;
@@ -1359,8 +1437,10 @@ function syncBackdropControls() {
   }
 }
 
-elements.classicBlur.addEventListener("change", () => {
-  state.classicBlur = elements.classicBlur.checked;
+elements.blurMode.addEventListener("change", () => {
+  state.blurMode = elements.blurMode.value;
+  clearBlurBuffers(elements.canvas);
+  syncBackdropControls();
   schedulePreview();
 });
 
@@ -1432,7 +1512,6 @@ elements.shareAllButton.addEventListener("click", () => {
   else exportAllPhotos();
 });
 elements.saveCurrentButton.addEventListener("click", exportCurrentPhoto);
-elements.recordRetry.addEventListener("click", () => exportVideo(true));
 elements.cancelExportButton.addEventListener("click", () => {
   state.cancelExport = true;
   state.video?.video.pause();
@@ -1460,7 +1539,7 @@ elements.videoResultPreview.addEventListener("error", () => {
   if (!state.lastVideoFile || !elements.videoResultPreview.getAttribute("src")) return;
   const error = elements.videoResultPreview.error;
   videoSaveStatus("Preview error " + (error?.code || "") + ". " +
-    (error?.message || "This device couldn’t play the exported file.") + " Try Download or re-export with v19 blur.");
+    (error?.message || "This device couldn’t play the exported file.") + " Try Download to open it in Files.");
 });
 
 function downloadVideoResult() {

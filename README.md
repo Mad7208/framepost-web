@@ -24,9 +24,10 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Single-video portrait workflow with 1080 × 1920 TikTok/Reel output
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
 - For a full landscape clip inside a portrait video, select **Blur**. Choose Soft, Smooth (default), or Cinematic, then adjust blur strength and backdrop shade independently. The foreground is drawn separately and stays sharp.
-- Video blur uses output-resolution filtering where available and a three-pass approximation at half resolution otherwise. Blurred exports target 14 Mbps below 50 fps and 22 Mbps at 50 fps and above. Actual bitrate depends on the clip and browser. Processing can take longer and files can be larger.
-- If enhanced blur fails, FramePost retries once with the original blur and bitrate. Select **Use v19 blur and bitrate** to start with those settings. The original effect can look less smooth. Source-matched export keeps the same timing in either mode.
-- FramePost checks for a video track and, when decoding is available, checks exported frames and creates a preview image. If source-matched export fails, **Try real-time export** records playback and may drop frames.
+- **iPhone optimized** is the default blur on iPhone and iPad. It starts with a half-resolution background and applies a Gaussian blur in smaller canvas buffers. It targets 8 Mbps below 50 fps and 12 Mbps at 50 fps and above.
+- **High bitrate** targets 14 or 22 Mbps. If encoding or verification fails, FramePost can retry once with iPhone optimized blur. **Original (v19)** uses the original lower-resolution background and is available by manual selection only.
+- Single-video export checks frame counts and presentation timestamps against the source before enabling Share or Download. The app stops if it can’t verify the result. The Studio timeline and GIF maker have their own frame rates.
+- **Copy error details** copies the failing stage, available codec tags, frame counts, browser information and settings. Review the report under **View error details**. Copying does not upload the clip or send the report.
 - Use **Share Video** to open the iPhone share sheet or **Download** to save a copy in Files.
 - Frame-accurate hardware WebCodecs export that preserves the source frame rate and timing
 - On-device, frame-by-frame video encoding with progress and cancellation
@@ -90,11 +91,13 @@ Render can also read `render.yaml` through **New → Blueprint**, which fills in
 3. Choose **Add to Home Screen**.
 4. Launch FramePost from the new Home Screen icon.
 
-Photo and video rendering occurs inside the browser. Video export uses WebCodecs
-with source timestamps preserved, so it may run faster or slower than real time
-without dropping frames. The MediaRecorder path remains as a compatibility
-fallback. Clips must be five minutes or shorter; keep the app open until export
-finishes.
+Photo and video rendering occurs inside the browser. Single-video export uses WebCodecs
+and requires support for encoding and decoding H.264. For some MOV tracks that
+play in the browser but lack a direct decoder, the app seeks the paused player
+to each source frame and checks the decoded timestamp before encoding. This
+can be slow. Unsupported formats, unverifiable frames and missing primary
+audio tracks stop the export. Keep the app open through the final verification
+pass. Clips must be five minutes or shorter.
 
 ## Third-party software
 

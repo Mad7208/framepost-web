@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=21" />
+    <link rel="stylesheet" href="styles.css?v=22" />
     <title>FramePost</title>
   </head>
   <body>
@@ -119,6 +119,13 @@
 
             <div class="shade-control" id="shadeControl">
               <div id="videoBlurControls" hidden>
+                <label class="blur-mode" for="blurMode">Blur mode
+                  <select id="blurMode">
+                    <option value="iphone">iPhone optimized</option>
+                    <option value="enhanced">High bitrate</option>
+                    <option value="classic">Original (v19)</option>
+                  </select>
+                </label>
                 <div class="segmented blur-presets" id="blurPresets" role="group" aria-label="Video blur presets">
                   <button class="segment" type="button" data-blur="soft" aria-pressed="false">Soft</button>
                   <button class="segment active" type="button" data-blur="smooth" aria-pressed="true">Smooth</button>
@@ -126,7 +133,6 @@
                 </div>
                 <label for="blurRange"><span>Blur strength</span><output id="blurValue" for="blurRange">50%</output></label>
                 <input id="blurRange" type="range" min="1" max="100" value="50" />
-                <label class="classic-blur"><input type="checkbox" id="classicBlur" /> Use v19 blur and bitrate</label>
               </div>
               <label for="shadeRange"><span>Backdrop shade</span><output id="shadeValue">36%</output></label>
               <input id="shadeRange" type="range" min="0" max="70" value="36" />
@@ -183,12 +189,15 @@
           <div class="video-hint" id="videoIssue" role="alert" hidden>
             <strong>Video export failed</strong>
             <span id="videoIssueText"></span>
-            <button type="button" id="recordRetry" class="secondary-button">Try real-time export</button>
-            <span id="recordNote">Keep FramePost open. Real-time recording may drop frames.</span>
+            <button type="button" id="copyVideoError" class="secondary-button">Copy error details</button>
+            <details id="errorReport">
+              <summary>View error details</summary>
+              <textarea readonly rows="8" id="videoErrorDetails" aria-label="Video error details"></textarea>
+            </details>
           </div>
           <div class="video-hint" id="videoHint" hidden>
             <strong>Video timing</strong>
-            <span>FramePost keeps the original frame timing with source-matched export. Keep the app open until it finishes.</span>
+            <span>FramePost checks every frame against the source before saving. Keep the app open until verification finishes.</span>
           </div>
 
           <div class="video-hint gif-hint" id="gifHint" hidden>
@@ -499,7 +508,7 @@
       </div>
     </dialog>
 
-    <script src="app.js?v=21" defer></script>
+    <script src="app.js?v=22" defer></script>
     <script src="layout-studio.js?v=19" type="module"></script>
   </body>
 </html>
