@@ -25,7 +25,9 @@ making GIFs, and building mixed-media layouts for Instagram, Reels, and TikTok.
 - Edge-to-edge Fill mode that center-crops landscape video for portrait screens
 - For a full landscape clip inside a portrait video, select **Blur**. Choose Soft, Smooth (default), or Cinematic, then adjust blur strength and backdrop shade independently. The foreground is drawn separately and stays sharp.
 - Video blur uses output-resolution filtering where available and a three-pass approximation at half resolution otherwise. Blurred exports target 14 Mbps below 50 fps and 22 Mbps at 50 fps and above. Actual bitrate depends on the clip and browser. Processing can take longer and files can be larger.
-- Preserves the video's audio and exports MP4 on Safari
+- If enhanced blur fails, FramePost retries once with the original blur and bitrate. Select **Use v19 blur and bitrate** to start with those settings. The original effect can look less smooth. Source-matched export keeps the same timing in either mode.
+- FramePost checks for a video track and, when decoding is available, checks exported frames and creates a preview image. If source-matched export fails, **Try real-time export** records playback and may drop frames.
+- Use **Share Video** to open the iPhone share sheet or **Download** to save a copy in Files.
 - Frame-accurate hardware WebCodecs export that preserves the source frame rate and timing
 - On-device, frame-by-frame video encoding with progress and cancellation
 - Robust iPhone screen-recording detection, including MOV files without a MIME type

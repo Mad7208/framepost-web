@@ -350,6 +350,12 @@ button { color: inherit; }
 #videoBlurControls { margin-bottom: 12px; }
 #videoBlurControls:not([hidden]) ~ label { margin-bottom: 2px; }
 #videoBlurControls label { margin-bottom: 2px; }
+#videoBlurControls .classic-blur { margin-top: 6px; align-items: center; justify-content: start; gap: 8px; min-height: 36px; color: var(--text); }
+.classic-blur input { margin: 0; width: 18px; height: 18px; accent-color: #ff825d; }
+#videoBlurControls:has(#classicBlur:checked) :is(.blur-presets,label[for=blurRange],#blurRange) { display: none; }
+#videoIssue { overflow-wrap: anywhere; border: 1px solid #ec907766; }
+#videoIssue strong { color: #ffb092; }
+#videoSaveStatus { color: #ffcfbc; margin: 10px 0; overflow-wrap: anywhere; }
 .shade-control:has(#videoBlurControls:not([hidden])) input[type=range] { height: 26px; margin: 0; }
 @media (max-width: 680px) and (orientation: portrait) {
   .editing-video-blur .preview-panel {
@@ -473,6 +479,14 @@ dialog::backdrop { background: rgba(0,0,0,.68); backdrop-filter: blur(5px); }
 .result-dialog h2 { margin-bottom: 6px; }
 .result-dialog p { margin: 0 0 16px; color: var(--muted); font-size: .78rem; }
 .result-dialog video { width: 100%; max-height: 46dvh; border-radius: 16px; background: #000; }
+#videoResultDialog video { max-height: min(42dvh, 440px); object-fit: contain; }
+#videoResultDetails { text-wrap: balance; }
+@media (max-height: 740px) {
+  #videoResultDialog .success-mark { display: none; }
+  #videoResultDialog h2 { margin-top: 8px; font-size: 1.16rem; }
+  #videoResultDialog video { max-height: 37dvh; }
+  #videoResultDialog .dialog-content { padding: 18px; }
+}
 .result-actions { display: grid; gap: 9px; margin-top: 16px; }
 
 html:has(.layout-dialog[open]), body:has(.layout-dialog[open]) { overflow: hidden; overscroll-behavior: none; }

@@ -11,7 +11,7 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="styles.css?v=20" />
+    <link rel="stylesheet" href="styles.css?v=21" />
     <title>FramePost</title>
   </head>
   <body>
@@ -126,6 +126,7 @@
                 </div>
                 <label for="blurRange"><span>Blur strength</span><output id="blurValue" for="blurRange">50%</output></label>
                 <input id="blurRange" type="range" min="1" max="100" value="50" />
+                <label class="classic-blur"><input type="checkbox" id="classicBlur" /> Use v19 blur and bitrate</label>
               </div>
               <label for="shadeRange"><span>Backdrop shade</span><output id="shadeValue">36%</output></label>
               <input id="shadeRange" type="range" min="0" max="70" value="36" />
@@ -179,9 +180,15 @@
             </button>
           </div>
 
+          <div class="video-hint" id="videoIssue" role="alert" hidden>
+            <strong>Video export failed</strong>
+            <span id="videoIssueText"></span>
+            <button type="button" id="recordRetry" class="secondary-button">Try real-time export</button>
+            <span id="recordNote">Keep FramePost open. Real-time recording may drop frames.</span>
+          </div>
           <div class="video-hint" id="videoHint" hidden>
-            <strong>Matches the source frame rate</strong>
-            <span>FramePost preserves every source frame and its timing instead of recording in real time. A 60 FPS clip stays 60 FPS; a 30 FPS clip stays 30 FPS.</span>
+            <strong>Video timing</strong>
+            <span>FramePost keeps the original frame timing with source-matched export. Keep the app open until it finishes.</span>
           </div>
 
           <div class="video-hint gif-hint" id="gifHint" hidden>
@@ -232,7 +239,8 @@
         <span class="success-mark" aria-hidden="true">✓</span>
         <h2>Your video is ready</h2>
         <p id="videoResultDetails">1080 × 1920 MP4</p>
-        <video id="videoResultPreview" controls playsinline preload="metadata"></video>
+        <video id="videoResultPreview" controls playsinline preload="auto"></video>
+        <p id="videoSaveStatus" role="status" hidden></p>
         <div class="result-actions">
           <button class="primary-button" id="shareVideoButton" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3"></path><path d="m7 8 5-5 5 5"></path><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg>
@@ -491,7 +499,7 @@
       </div>
     </dialog>
 
-    <script src="app.js?v=20" defer></script>
+    <script src="app.js?v=21" defer></script>
     <script src="layout-studio.js?v=19" type="module"></script>
   </body>
 </html>
